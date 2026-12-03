@@ -3748,15 +3748,22 @@ static int info_lines(char lines[][33], int max) {
     INFO("FW     %s", FW_VERSION);
     INFO("DATE   %s", FW_DATE);
     INFO("BUILD  %s", FW_ENV);
-    {                                            // PIZERO-242: the machine profile
-        static const char *const m[3] = { "COCO ZERO", "COCO 2", "COCO 3" };
-        INFO("MACH   %s", m[g_settings.machine < 3 ? g_settings.machine : 0]);
+    {   // PIZERO-242/345: the machine, indexed by MACH_* (all four). A CoCo 3
+        // setting with no usable coco3.rom runs as a CoCo 2 (PIZERO-133), so
+        // say which CoCo 2 it became and why.
+        static const char *const m[MACH_N] = { "COCO ZERO", "COCO 2", "COCO 3", "COCO 2+" };
+        uint8_t k = g_settings.machine < MACH_N ? g_settings.machine : MACH_COCOZERO;
+        if (settings_is_coco3(&g_settings) && !IS_COCO3())
+            INFO("MACH   %s, NO COCO3.ROM", k == MACH_COCOZERO ? "COCO 2+" : "COCO 2");
+        else
+            INFO("MACH   %s", m[k]);
     }
     INFO("%s", "");
+    // PIZERO-345: CHIP and ID share a line. The page holds 14 (CARD_ROWS - 2),
+    // and INFO() drops anything past that without a word.
     uint32_t chip_id = *((volatile uint32_t *)(SYSINFO_BASE + SYSINFO_CHIP_ID_OFFSET));
     uint32_t rev = (chip_id & SYSINFO_CHIP_ID_REVISION_BITS) >> SYSINFO_CHIP_ID_REVISION_LSB;
-    INFO("CHIP   RP2350 REVISION %lu", (unsigned long)rev);
-    INFO("ID     %08lX", (unsigned long)chip_id);
+    INFO("CHIP   RP2350 REV %lu ID %08lX", (unsigned long)rev, (unsigned long)chip_id);
     char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
     pico_get_unique_board_id_string(serial, sizeof serial);
     INFO("SERIAL %s", serial);
