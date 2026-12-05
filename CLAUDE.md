@@ -36,6 +36,11 @@ the PlatformIO envs, the full video/audio build-flag matrix, serial monitoring, 
 the toolchain gotchas. Read it before building; keep it in sync when you add/change
 a build flag.
 
+- **You flash it too: `pio run -e <env> -t upload`.** Its 1200-baud touch puts a board running
+  this firmware into BOOTSEL by itself, so just run it; do not ask the user to hold BOOT first.
+  (A bare `picotool load -f` does NOT work on this firmware; the 1200-baud touch does.) Only a
+  board that is not running this firmware (blank, or Waveshare's demo) or a failed upload needs
+  the BOOT button. Kit boards go through `scripts/qc_flash.py` instead.
 - **You build it (the agent), not the user.** The product firmware is the default env
   `pizero_stream_60` (PIZERO-45: true 640×480p60 + streaming data-island audio + USB; since
   PIZERO-135 it is a CoCo 2 or a 128 KB CoCo 3, picked by `machine` in settings.txt or a game's

@@ -23,8 +23,8 @@ Usage:
 
 The board takes the file by drag-and-drop: hold BOOT while plugging the
 power-port USB-C cable into the computer, and copy the .uf2 onto the RP2350
-drive that appears. The product firmware ignores software requests to
-restart into that mode, so the BOOT button is the way in.
+drive that appears. A user without PlatformIO has no 1200-baud touch to
+send, so the BOOT button is their way in.
 """
 
 import argparse
