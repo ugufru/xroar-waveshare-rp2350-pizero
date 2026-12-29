@@ -153,12 +153,13 @@ These points account for essentially every question you will be asked.
 > to switch when you launch it. We do not distribute ROMs; they are still under
 > copyright, so dump or source your own.
 >
-> **5. F12 disks, F9 programs, F10 cartridges, F11 files** (`settings.txt`,
+> **5. F12 drives, F9 programs, F10 cartridges, F11 files** (`settings.txt`,
 > `autorun.txt`, `drives.txt` and the other text files on the card and on the
 > disks in the drives). Put disks (`.dsk`) in `/coco/dsk/`, programs (`.bin`) in
 > `/coco/bin/` and cartridges (`.ccc`) in `/coco/cart/`. The key shows its
-> list, ENTER starts the highlighted one, and ESC (or the same key) goes back
-> to what was running.
+> list, ENTER starts the highlighted program or cartridge, and ESC (or the same
+> key) goes back to what was running. For a disk, press ENTER on a drive in F12
+> and pick it, then Ctrl-Esc to reboot and run it.
 >
 > **6. A USB-C gamepad works too**, as the CoCo joysticks. Its **Home** button
 > opens the same lists. The D-pad moves, and A starts the game. For a keyboard

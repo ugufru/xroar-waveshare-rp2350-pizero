@@ -1,25 +1,32 @@
 // disk_overlay.cpp: the F12 overlay (PIZERO-81, PIZERO-114, PIZERO-136).
 //
-// Three lists, one at a time, switched with Left/Right: disks, programs
-// (.bin) and cartridges. Each is its own context, so no one list grows long
-// with everything on the card:
+// F12 shows the four drives (PIZERO-293). Left/Right go on to the lists:
+// programs (.bin), cartridges, text files, and the INFO page.
 //
-//   DISKS       0-3 put the highlighted disk in that drive or take it out
-//               (hot swap, no reset). ENTER cold-boots with it in drive 0 and
-//               runs its first program.
+//   DRIVES      what is in each drive. ENTER opens the card browser on it,
+//               Delete empties it, W locks it, TAB edits its disk's settings,
+//               0-3 go straight to a drive's browser.
+//   (browser)   one folder of the card: its folders and disk images. ENTER
+//               opens a folder or puts a disk in the drive and goes back to
+//               DRIVES; USE THIS FOLDER puts the folder itself in (PIZERO-290).
+//               0-3 put the highlighted disk or folder in that drive and
+//               stay. Left goes up, Right into a folder. N makes a blank disk
+//               here, R renames one. ESC goes back to DRIVES.
 //   PROGRAMS    ENTER cold-boots and loads and runs the .bin directly.
 //   CARTRIDGES  ENTER installs the cartridge and cold-boots into it.
 //   All         ESC goes back to the running program untouched, as does the
 //               F key of the list on show (F9 programs, F10 cartridges,
-//               F11 files, F12 disks; PIZERO-153).
+//               F11 files, F12 drives; PIZERO-153). CTRL-ESC, or Start on
+//               a pad, reboots the CoCo with the drives as they are; with the
+//               overlay closed it asks first.
 //
-// Layout on the 32x16 card, after the Fruit Jam overlay
-// (src/coco/coco_main.cpp:1092-1175) but drawn with our own card:
+// Changing a drive never resets anything: it is a hot swap.
+//
+// Layout on the 32x16 card:
 //
 //   row 0      title bar, inverse, naming the list
-//   rows 1-14  one entry per row, the selected row inverse. In DISKS, four
-//              drive columns first (the drive number where that disk is
-//              mounted, '-' where not). Names without their extension.
+//   rows 1-14  one entry per row, the selected row inverse (DRIVES: four
+//              rows, then the keys)
 //   row 15     status: the key legend, or what the last key did
 //
 // Everything here runs on core 0 from the USB host task or loop(), with the
@@ -34,6 +41,7 @@
 #include "disk_overlay.h"
 #include "overlay_keys.h"
 #include "dsk_catalog.h"
+#include "drive_browse.h"
 #include "text_card.h"
 #include "coco_boot.h"
 #include "coco_machine.h"
@@ -71,7 +79,7 @@ static const struct ovl_file k_files[] = {
     { "DRIVES.TXT",   "0:/coco/drives.txt",   "",               false, false },   // PIZERO-312/313: read at boot
 };
 #define OVL_NFILES ((int)(sizeof k_files / sizeof k_files[0]))
-static const char *const k_empty[CAT_KINDS]  = { OVL_EMPTY_DSK,  OVL_EMPTY_BIN,  OVL_EMPTY_CART };
+static const char *const k_empty[CAT_KINDS]  = { "",  OVL_EMPTY_BIN,  OVL_EMPTY_CART };
 
 static struct ovk_state g_ovk;
 static disk_overlay_present_fn g_present;
@@ -87,17 +95,84 @@ static void set_status(const char *s) {
     g_dirty = true;
 }
 
-static void legend(void) { set_status(k_legend[g_kind]); }
+// PIZERO-293: the card browser, over DRIVES.
+static bool     g_browse;
+static unsigned g_bdrive;                     // the drive being filled
+static char     g_dir[BRW_PATH_MAX] = "";     // the folder on show, kept between openings
+static char     g_path[BRW_PATH_MAX];         // an entry's path (not on the USB handler's stack)
 
-// Which drives hold catalogue entry i, as a bit mask. Disks only.
-static unsigned drives_holding(const struct dsk_catalog *cat, int i) {
-    unsigned mask = 0;
-    if (!cat || cat->kind != CAT_DSK) return 0;
-    for (unsigned d = 0; d < OVL_NDRIVE; d++) {
-        const char *p = coco_boot_drive_path(d);
-        if (p && dsk_cat_find_path(cat, p) == i) mask |= 1u << d;
+static void legend(void) { set_status(g_browse ? OVL_LEGEND_BROWSE : k_legend[g_kind]); }
+
+// The browser's rows: USE THIS FOLDER, ".." below the top, then the list.
+static int browse_fixed(void) { return brw_is_root(g_dir) ? 1 : 2; }
+
+// Row i's catalogue entry, or NULL for a fixed row.
+static const struct dsk_entry *browse_entry(int i) {
+    const struct dsk_catalog *cat = coco_boot_dsk_catalog();
+    i -= browse_fixed();
+    return (cat && i >= 0 && i < cat->n) ? &cat->e[i] : nullptr;
+}
+
+// The first drive holding this path, or -1.
+static int drive_holding(const char *path) {
+    static char p[BRW_PATH_MAX];
+    for (int d = 0; d < OVL_NDRIVE; d++) {
+        const char *q = coco_boot_drive_path((unsigned)d);
+        if (q && brw_norm(q, p, sizeof p) && !strcasecmp(p, path)) return d;
     }
-    return mask;
+    return -1;
+}
+
+// "0 NAME.DSK", "2 /coco/basic/", with LOCK at the right when read-only.
+static void draw_drives(void) {
+    for (int d = 0; d < OVL_NDRIVE; d++) {
+        char line[CARD_COLS + 1], name[CARD_COLS + 1];
+        const char *p = coco_boot_drive_path((unsigned)d);
+        bool lock = p && coco_boot_drive_protected((unsigned)d);
+        int width = CARD_COLS - 2 - (lock ? 5 : 0);
+        if (!p) snprintf(name, sizeof name, "(EMPTY)");
+        else if (coco_boot_drive_is_dir((unsigned)d)) {
+            brw_fit(p, name, width - 1);
+            size_t l = strlen(name);
+            if (l && name[l - 1] != '/') strcpy(name + l, "/");
+        } else snprintf(name, (size_t)width + 1, "%s", brw_leaf(p));
+        snprintf(line, sizeof line, "%d %-*s%s", d, width, name, lock ? " LOCK" : "");
+        coco_boot_card_text(0, 2 + d, line);
+        if (d == g_ovk.sel) coco_boot_card_invert_row(2 + d);
+    }
+    for (int i = 0; i < OVL_HELP_LINES; i++) coco_boot_card_text(0, 8 + i, k_ovl_drives_help[i]);
+}
+
+static void draw_browse(void) {
+    int n = g_ovk.n, fixed = browse_fixed();
+    g_top = ovk_top(g_ovk.sel, g_top, n);
+    for (int r = 0; r < OVK_ROWS && g_top + r < n; r++) {
+        int i = g_top + r;
+        char line[CARD_COLS + 1];
+        const struct dsk_entry *e = browse_entry(i);
+        if (i == 0) snprintf(line, sizeof line, "  " OVL_USE_FOLDER);
+        else if (i < fixed) snprintf(line, sizeof line, "  ..");
+        else if (!e) line[0] = '\0';
+        else {
+            int d = brw_join(g_dir, e->name, g_path, sizeof g_path) ? drive_holding(g_path) : -1;
+            bool folder = e->dir == DSK_DIR_FOLDER;
+            snprintf(line, sizeof line, "%c %.*s%s", d >= 0 ? '0' + d : ' ',
+                     folder ? CARD_COLS - 3 : CARD_COLS - 2, e->name, folder ? "/" : "");
+        }
+        coco_boot_card_text(0, 1 + r, line);
+        if (i == g_ovk.sel) coco_boot_card_invert_row(1 + r);
+    }
+}
+
+static void draw_confirm(void) {
+    char line[CARD_COLS + 1], name[CARD_COLS + 1];
+    const char *p = coco_boot_drive_path(0);
+    coco_boot_card_center(4, OVL_REBOOT_ASK);
+    brw_fit(!p ? "(EMPTY)" : coco_boot_drive_is_dir(0) ? p : brw_leaf(p), name, CARD_COLS - 9);
+    snprintf(line, sizeof line, "DRIVE 0: %s", name);
+    coco_boot_card_center(6, line);
+    coco_boot_card_text(8, 9, OVL_REBOOT_YES);
+    coco_boot_card_text(8, 10, OVL_REBOOT_NO);
 }
 
 // PIZERO-296: FILES row i: the fixed files first, then the scanned ones.
@@ -110,10 +185,26 @@ static const char *files_name(const struct dsk_catalog *cat, int i) {
 static void draw(void) {
     const struct dsk_catalog *cat = coco_boot_dsk_catalog();
     coco_boot_card_clear();
-    coco_boot_card_center(0, k_title[g_kind]);
+    if (g_ovk.confirm) {
+        draw_confirm();
+        coco_boot_card_text(0, CARD_ROWS - 1, g_status);
+        if (g_present) g_present();
+        g_dirty = false;
+        return;
+    }
+    if (g_browse) {
+        char title[CARD_COLS + 1], where[CARD_COLS + 1];
+        brw_fit(g_dir, where, CARD_COLS - 13);
+        snprintf(title, sizeof title, "< DRIVE %u: %s >", g_bdrive, where);
+        coco_boot_card_center(0, title);
+    } else coco_boot_card_center(0, k_title[g_kind]);
     coco_boot_card_invert_row(0);
 
-    if (g_kind == OVL_INFO) {
+    if (g_browse) {
+        draw_browse();
+    } else if (g_kind == CAT_DSK) {
+        draw_drives();
+    } else if (g_kind == OVL_INFO) {
         char lines[CARD_ROWS - 2][CARD_COLS + 1];
         int n = g_info ? g_info(lines, CARD_ROWS - 2) : 0;
         for (int i = 0; i < n; i++) coco_boot_card_text(0, 1 + i, lines[i]);
@@ -134,14 +225,7 @@ static void draw(void) {
         for (int r = 0; r < OVK_ROWS && g_top + r < cat->n; r++) {
             int i = g_top + r;
             char line[CARD_COLS + 1];
-            int col = 0;
-            if (g_kind == CAT_DSK) {
-                unsigned mask = drives_holding(cat, i);
-                for (int d = 0; d < OVL_NDRIVE; d++)
-                    line[col++] = (mask & (1u << d)) ? (char)('0' + d) : '-';
-                line[col++] = ' ';
-            }
-            dsk_cat_display_name(cat->e[i].name, line + col, CARD_COLS - col);
+            dsk_cat_display_name(cat->e[i].name, line, CARD_COLS);
             coco_boot_card_text(0, 1 + r, line);
             if (i == g_ovk.sel) coco_boot_card_invert_row(1 + r);
         }
@@ -154,7 +238,9 @@ static void draw(void) {
 // Rescan the list on show. A skipped-file notice replaces the legend until
 // the next key, so it cannot hide the controls for good.
 static void load_list(void) {
+    g_browse = g_ovk.nested = false;
     if (g_kind == OVL_INFO)  { ovk_set_count(&g_ovk, 0); legend(); return; }
+    if (g_kind == CAT_DSK)   { ovk_set_count(&g_ovk, OVL_NDRIVE); legend(); return; }
     int n = coco_boot_rescan(g_kind);                   // FILES: CAT_TEXT (PIZERO-296)
     ovk_set_count(&g_ovk, g_kind == OVL_FILES ? OVL_NFILES + n : n);
     const struct dsk_catalog *cat = coco_boot_dsk_catalog();
@@ -169,17 +255,116 @@ static void load_list(void) {
     }
 }
 
-// On open, and in DISKS, put the cursor on the disk in the drive the program
-// last used, so F12 straight after a disk error lands on the disk concerned.
+// Show the folder g_dir, with the cursor on `on` if it is there. A folder
+// that cannot be read gives way to /coco, then to the top of the card.
+static void browse_load(const char *on) {
+    int n = g_dir[0] ? coco_boot_browse(g_dir) : -1;
+    if (n < 0) { strcpy(g_dir, "0:/coco"); n = coco_boot_browse(g_dir); }
+    if (n < 0) { strcpy(g_dir, BRW_ROOT);  n = coco_boot_browse(g_dir); }
+    g_browse = g_ovk.nested = true;
+    g_top = 0;
+    ovk_set_count(&g_ovk, browse_fixed() + (n < 0 ? 0 : n));
+    g_ovk.sel = n > 0 ? browse_fixed() : 0;      // not USE THIS FOLDER: a second ENTER must not take it
+    g_ovk.held = 0;
+    const struct dsk_catalog *cat = coco_boot_dsk_catalog();
+    int i = (cat && on && on[0]) ? dsk_cat_find_name(cat, on) : -1;
+    if (i >= 0) g_ovk.sel = browse_fixed() + i;
+    int missed = cat ? cat->skipped_long + cat->skipped_full : 0;
+    if (n < 0) set_status("CANNOT READ THE CARD");
+    else if (missed) { char m[CARD_COLS + 1]; snprintf(m, sizeof m, OVL_MORE, missed); set_status(m); }
+    else legend();
+}
+
+// ENTER on a drive: the browser, in the folder its disk came from and on it.
+// An empty drive opens the folder last shown, /coco/dsk at first.
+static void browse_open(unsigned d) {
+    static char on[DSK_NAME_MAX];
+    on[0] = '\0';
+    g_bdrive = d;
+    const char *p = coco_boot_drive_path(d);
+    if (p && brw_norm(p, g_path, sizeof g_path) && !brw_is_root(g_path)) {
+        snprintf(on, sizeof on, "%s", brw_leaf(g_path));
+        brw_up(g_path);
+        strcpy(g_dir, g_path);
+    } else if (!g_dir[0]) strcpy(g_dir, cat_kind_dir(CAT_DSK));
+    browse_load(on);
+}
+
+// Back to the drives, the cursor on the one that was being filled.
+static void browse_close(void) {
+    coco_boot_catalog_release();
+    load_list();
+    g_ovk.sel = (int)g_bdrive;
+    g_top = 0;
+}
+
+static void browse_up(void) {
+    static char left[DSK_NAME_MAX];
+    snprintf(left, sizeof left, "%s", brw_leaf(g_dir));
+    if (brw_up(g_dir)) browse_load(left);
+}
+
+static bool browse_into(const struct dsk_entry *e) {
+    if (!e || e->dir != DSK_DIR_FOLDER) return false;
+    if (!brw_join(g_dir, e->name, g_path, sizeof g_path)) { set_status("THAT PATH IS TOO LONG"); return true; }
+    strcpy(g_dir, g_path);
+    browse_load(nullptr);
+    return true;
+}
+
+// Put g_path in drive d. The list's 8 KB goes back first: a folder drive
+// needs memory of its own.
+static bool put_in_drive(unsigned d) {
+    coco_boot_catalog_release();
+    return coco_boot_mount_drive(d, g_path);
+}
+
+static void say_drive(unsigned d, bool ok) {
+    char msg[CARD_COLS + 1];
+    if (ok) snprintf(msg, sizeof msg, "DRIVE %u CHANGED, NO REBOOT", d);
+    else    snprintf(msg, sizeof msg, "CANNOT OPEN IT: DRIVE %u EMPTY", d);
+    set_status(msg);
+}
+
+static void browse_enter(void) {
+    int i = g_ovk.sel;
+    const struct dsk_entry *e = browse_entry(i);
+    if (i > 0 && i < browse_fixed()) { browse_up(); return; }
+    if (i > 0 && (!e || browse_into(e))) return;
+    if (i == 0) strcpy(g_path, g_dir);
+    else if (!brw_join(g_dir, e->name, g_path, sizeof g_path)) { set_status("THAT PATH IS TOO LONG"); return; }
+    bool ok = put_in_drive(g_bdrive);
+    browse_close();
+    say_drive(g_bdrive, ok);
+}
+
+// A digit in the browser: the highlighted disk or folder into that drive,
+// and stay, so several drives can be filled from one folder.
+static void browse_digit(unsigned d) {
+    static char on[DSK_NAME_MAX];
+    int sel = g_ovk.sel, top = g_top;
+    const struct dsk_entry *e = browse_entry(sel);
+    if (sel > 0 && !e) return;                      // ".."
+    on[0] = '\0';
+    if (e) snprintf(on, sizeof on, "%s", e->name);
+    if (!e) strcpy(g_path, g_dir);
+    else if (!brw_join(g_dir, e->name, g_path, sizeof g_path)) { set_status("THAT PATH IS TOO LONG"); return; }
+    bool ok = put_in_drive(d);
+    browse_load(on);
+    if (!e) g_ovk.sel = 0;                           // it was USE THIS FOLDER
+    g_top = top;
+    say_drive(d, ok);
+}
+
+// On open, and in DRIVES, put the cursor on the drive the program last used,
+// so F12 straight after a disk error lands on the drive concerned.
 static void open_now(void) {
     coco_machine_release_all_keys();      // nothing stays held in BASIC
     coco_boot_flush_drives();             // PIZERO-66: pending writes land before a swap
     load_list();                          // a swapped card is seen at once
     if (g_kind == CAT_DSK) {
-        const char *p = coco_boot_drive_path(coco_machine_fdc_drive());
-        const struct dsk_catalog *cat = coco_boot_dsk_catalog();
-        int i = (p && cat) ? dsk_cat_find_path(cat, p) : -1;
-        if (i >= 0) g_ovk.sel = i;
+        unsigned d = coco_machine_fdc_drive();
+        g_ovk.sel = d < OVL_NDRIVE ? (int)d : 0;
     }
     Serial.printf("[overlay] open: list %d, %d entries\r\n", g_kind, g_ovk.n);
 }
@@ -198,43 +383,26 @@ static void switch_kind(int dir) {
     go_to_list((g_kind + dir + OVL_LISTS) % OVL_LISTS);
 }
 
-static void toggle_drive(int d) {
-    const struct dsk_catalog *cat = coco_boot_dsk_catalog();
-    int i = g_ovk.sel;
-    if (!cat || g_kind != CAT_DSK || i < 0 || i >= cat->n) return;
-    char name[20];
-    dsk_cat_display_name(cat->e[i].name, name, 16);   // leave room for the words
+static void eject_drive(void) {
+    if (g_kind != CAT_DSK || g_browse) return;
+    coco_boot_eject_drive((unsigned)g_ovk.sel);
     char msg[CARD_COLS + 1];
-    if (drives_holding(cat, i) & (1u << d)) {
-        coco_boot_eject_drive((unsigned)d);
-        snprintf(msg, sizeof msg, "DRIVE %d EMPTY", d);
-    } else {
-        char path[DSK_NAME_MAX + 16];
-        if (dsk_cat_path(cat, i, path, sizeof path) && coco_boot_mount_drive((unsigned)d, path))
-            snprintf(msg, sizeof msg, "%s IN DRIVE %d", name, d);
-        else
-            snprintf(msg, sizeof msg, "CANNOT OPEN %s", name);
-    }
+    snprintf(msg, sizeof msg, "DRIVE %d EMPTY", g_ovk.sel);
     set_status(msg);
 }
 
-// PIZERO-66: W flips the write-protect tab on every drive holding the
-// highlighted disk. A read-only file cannot be unlocked from here.
+// PIZERO-66: W flips the highlighted drive's write-protect tab. A read-only
+// file, or a folder (until PIZERO-292), cannot be unlocked from here.
 static void toggle_protect(void) {
-    const struct dsk_catalog *cat = coco_boot_dsk_catalog();
-    int i = g_ovk.sel;
-    if (!cat || g_kind != CAT_DSK || i < 0 || i >= cat->n) return;
-    unsigned mask = drives_holding(cat, i);
-    if (!mask) { set_status("PUT IT IN A DRIVE FIRST"); return; }
-    char msg[CARD_COLS + 1] = "";
-    for (unsigned d = 0; d < OVL_NDRIVE; d++) {
-        if (!(mask & (1u << d))) continue;
-        bool on = !coco_boot_drive_protected(d);
-        if (coco_boot_set_drive_protected(d, on))
-            snprintf(msg, sizeof msg, "DRIVE %u %s", d, on ? "LOCKED: READ-ONLY" : "WRITABLE");
-        else
-            snprintf(msg, sizeof msg, "DRIVE %u: FILE IS READ-ONLY", d);
-    }
+    if (g_kind != CAT_DSK || g_browse) return;
+    unsigned d = (unsigned)g_ovk.sel;
+    char msg[CARD_COLS + 1];
+    bool on = !coco_boot_drive_protected(d);
+    if (!coco_boot_drive_path(d)) snprintf(msg, sizeof msg, "DRIVE %u IS EMPTY", d);
+    else if (coco_boot_drive_is_dir(d)) snprintf(msg, sizeof msg, "FOLDERS ARE READ-ONLY FOR NOW");
+    else if (coco_boot_set_drive_protected(d, on))
+        snprintf(msg, sizeof msg, "DRIVE %u %s", d, on ? "LOCKED: READ-ONLY" : "WRITABLE");
+    else snprintf(msg, sizeof msg, "DRIVE %u: FILE IS READ-ONLY", d);
     set_status(msg);
 }
 
@@ -256,7 +424,7 @@ static void naming_show(void) {
 }
 
 static void new_disk(void) {
-    if (g_kind != CAT_DSK) return;
+    if (!g_browse) return;
     g_naming = true;
     g_renaming = false;
     g_new_name[0] = '\0';
@@ -264,11 +432,11 @@ static void new_disk(void) {
 }
 
 static void rename_disk(void) {
-    const struct dsk_catalog *cat = coco_boot_dsk_catalog();
-    int i = g_ovk.sel;
-    if (!cat || g_kind != CAT_DSK || i < 0 || i >= cat->n) return;
-    g_rename_sel = i;
-    snprintf(g_new_name, sizeof g_new_name, "%s", cat->e[i].name);
+    const struct dsk_entry *e = g_browse ? browse_entry(g_ovk.sel) : nullptr;
+    if (!e) return;
+    if (e->dir == DSK_DIR_FOLDER) { set_status("ONLY DISKS CAN BE RENAMED"); return; }
+    g_rename_sel = g_ovk.sel;
+    snprintf(g_new_name, sizeof g_new_name, "%s", e->name);
     size_t l = strlen(g_new_name);
     if (l > 4 && (!strcasecmp(g_new_name + l - 4, ".dsk") || !strcasecmp(g_new_name + l - 4, ".dmk")))
         g_new_name[l - 4] = '\0';
@@ -278,24 +446,20 @@ static void rename_disk(void) {
 }
 
 static void new_disk_commit(void) {
-    char name[NEW_NAME_MAX + 8], msg[CARD_COLS + 1], old_path[DSK_NAME_MAX + 16];
+    static char name[NEW_NAME_MAX + 8];
+    char msg[CARD_COLS + 1];
     int rc;
     if (g_renaming) {
-        const struct dsk_catalog *cat = coco_boot_dsk_catalog();
-        if (!cat || !dsk_cat_path(cat, g_rename_sel, old_path, sizeof old_path)) return;
-        rc = coco_boot_rename_dsk(old_path, g_new_name, name, sizeof name);
+        const struct dsk_entry *e = browse_entry(g_rename_sel);
+        if (!e || !brw_join(g_dir, e->name, g_path, sizeof g_path)) return;
+        rc = coco_boot_rename_dsk(g_path, g_new_name, name, sizeof name);
     } else {
-        rc = coco_boot_create_blank_dsk(g_new_name, name, sizeof name);
+        rc = coco_boot_create_blank_dsk(g_dir, g_new_name, name, sizeof name);
     }
     if (rc == COCO_NEWDSK_EXISTS) { snprintf(msg, sizeof msg, "%s ALREADY EXISTS", name); set_status(msg); return; }
     if (rc != 0) { set_status(g_renaming ? "CANNOT RENAME IT: SD CARD?" : "CANNOT MAKE THE DISK: SD CARD?"); return; }
-    int n = coco_boot_rescan(g_kind);
-    ovk_set_count(&g_ovk, n);
-    const struct dsk_catalog *cat = coco_boot_dsk_catalog();
-    int i = cat ? dsk_cat_find_name(cat, name) : -1;
-    if (i >= 0) g_ovk.sel = i;
-    g_dirty = true;
-    snprintf(msg, sizeof msg, g_renaming ? "RENAMED TO %s" : "%s MADE: 0-3 PUTS IT IN", name);
+    browse_load(name);
+    snprintf(msg, sizeof msg, g_renaming ? "RENAMED TO %s" : "MADE %s", name);
     set_status(msg);
 }
 
@@ -419,9 +583,19 @@ static void edit_file(const uint8_t codes[6]) {
 // file, NAME.TXT beside it, from a template of commented examples if new.
 static void edit_game_settings(const uint8_t codes[6]) {
     if (g_kind == OVL_FILES || g_kind == OVL_INFO) return;
-    const struct dsk_catalog *cat = coco_boot_dsk_catalog();
-    char game[DSK_NAME_MAX + 16], path[DSK_NAME_MAX + 16];
-    if (!cat || !dsk_cat_path(cat, g_ovk.sel, game, sizeof game)) return;
+    static char game[BRW_PATH_MAX], path[BRW_PATH_MAX];
+    if (g_browse) {                          // PIZERO-293
+        const struct dsk_entry *e = browse_entry(g_ovk.sel);
+        if (!e || e->dir == DSK_DIR_FOLDER || !brw_join(g_dir, e->name, game, sizeof game)) return;
+    } else if (g_kind == CAT_DSK) {
+        const char *p = coco_boot_drive_path((unsigned)g_ovk.sel);
+        if (!p) return;
+        if (coco_boot_drive_is_dir((unsigned)g_ovk.sel)) { set_status("A FOLDER HAS NO SETTINGS"); return; }
+        snprintf(game, sizeof game, "%s", p);
+    } else {
+        const struct dsk_catalog *cat = coco_boot_dsk_catalog();
+        if (!cat || !dsk_cat_path(cat, g_ovk.sel, game, sizeof game)) return;
+    }
     if (!settings_game_path(game, path, sizeof path)) { set_status(OVL_NO_SETTINGS); return; }
     const char *slash = strrchr(path, '/');
     if (!editable(path)) return;             // PIZERO-296
@@ -445,6 +619,20 @@ static bool launch(void) {
     return true;
 }
 
+// PIZERO-293: CTRL-ESC. True when accepted and the overlay has closed;
+// loop() then cold-boots with the drives as they are.
+static bool reboot(void) {
+    char msg[CARD_COLS + 1] = "";
+    if (!g_launch || !g_launch(CAT_DSK, "", msg, sizeof msg)) {
+        set_status(msg[0] ? msg : "CANNOT REBOOT");
+        return false;
+    }
+    g_ovk.open = g_ovk.confirm = false;
+    g_ovk.held = 0;
+    Serial.print("[overlay] reboot\r\n");
+    return true;
+}
+
 void disk_overlay_init(disk_overlay_present_fn present, disk_overlay_launch_fn launch_fn) {
     ovk_init(&g_ovk);
     g_present = present;
@@ -458,8 +646,9 @@ bool disk_overlay_is_open(void) {
     return g_ovk.open;
 }
 
-void disk_overlay_open(void) {
+void disk_overlay_open(const uint8_t held[6]) {
     if (g_ovk.open) return;
+    if (held) memcpy(g_ovk.prev, held, 6);
     g_ovk.open = true;
     g_ovk.list = g_kind;
     g_ovk.held = 0;
@@ -485,7 +674,7 @@ bool disk_overlay_key(uint8_t mods, const uint8_t codes[6], uint32_t frame, bool
         if (closed) *closed = false;
         return true;
     }
-    struct ovk_result r = ovk_report(&g_ovk, codes, frame);
+    struct ovk_result r = ovk_report(&g_ovk, mods, codes, frame);
     bool shut = (r.action == OVK_CLOSE);
     switch (r.action) {
     case OVK_OPEN:                          // PIZERO-153: opened on the F key's list
@@ -499,10 +688,27 @@ bool disk_overlay_key(uint8_t mods, const uint8_t codes[6], uint32_t frame, bool
     case OVK_RENAME: memcpy(g_naming_prev, codes, 6); rename_disk(); break;
     case OVK_CLOSE:  Serial.print("[overlay] close\r\n"); break;
     case OVK_MOVED:  legend(); break;
-    case OVK_DRIVE:  toggle_drive(r.drive); break;
-    case OVK_KIND:   switch_kind(r.drive); break;
+    case OVK_DRIVE:
+        if (g_browse) browse_digit((unsigned)r.drive);
+        else if (g_kind == CAT_DSK) browse_open((unsigned)r.drive);
+        break;
+    case OVK_KIND:
+        if (!g_browse) switch_kind(r.drive);
+        else if (r.drive < 0) browse_up();
+        else browse_into(browse_entry(g_ovk.sel));
+        break;
+    case OVK_BACK:   browse_close(); break;
+    case OVK_EJECT:  eject_drive(); break;
+    case OVK_CONFIRM:                       // PIZERO-293: "Reboot?", over the machine
+        coco_machine_release_all_keys();
+        coco_boot_flush_drives();
+        set_status("");
+        break;
+    case OVK_REBOOT: shut = reboot(); break;
     case OVK_LAUNCH:
-        if (g_kind == OVL_FILES) edit_file(codes);
+        if (g_browse) browse_enter();
+        else if (g_kind == CAT_DSK) browse_open((unsigned)g_ovk.sel);
+        else if (g_kind == OVL_FILES) edit_file(codes);
         else shut = launch();
         break;
     default: break;
@@ -516,6 +722,6 @@ void disk_overlay_frame(uint32_t frame) {
     if (!g_ovk.open) return;
     if (text_editor_is_open()) { text_editor_frame(frame); return; }
     if (ovk_tick(&g_ovk, frame) == OVK_MOVED) legend();
-    if (g_kind == OVL_INFO && frame % 60 == 0) g_dirty = true;   // PIZERO-156: uptime ticks
+    if (!g_ovk.confirm && g_kind == OVL_INFO && frame % 60 == 0) g_dirty = true;   // PIZERO-156: uptime ticks
     if (g_dirty) draw();
 }

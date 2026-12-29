@@ -295,8 +295,8 @@ files), with `309`, `310`, `312`, `313` beside them.
 2. `PIZERO-290`: read-only directory drives on the SD card. Done 2026-12-29,
    on the board; `PIZERO-347` has the CoCo 2 check and a stack-depth question.
 3. `PIZERO-292`: writable directory drives.
-4. `PIZERO-293` (a directory path in `drives.txt` mounts as a directory
-   drive; `drives.txt` itself is already editable, `PIZERO-313`),
+4. `PIZERO-293`: F12 is the four drives, with a card browser to fill them and
+   Ctrl-Esc to reboot. Built 2026-12-29, hardware check owed. Then
    `PIZERO-297` (unpack and pack a `.DSK`).
 6. Low priority, any order: `PIZERO-299` (boot flag), `300` (DIR listing),
    `303` (delete, copy, info), `304` (`.DSK` check), `301` (hex editor),

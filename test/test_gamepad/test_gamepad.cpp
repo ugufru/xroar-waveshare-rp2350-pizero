@@ -401,11 +401,14 @@ static void test_nav_home_and_other_buttons_send_nothing(void) {
     // Home is handled by main.cpp (open, then close once let go); the rest
     // have no meaning in the overlay.
     uint8_t c[6];
-    uint16_t others = PAD_BIT(PAD_B_HOME) | PAD_BIT(PAD_B_TOP) | PAD_BIT(PAD_B_START) |
+    uint16_t others = PAD_BIT(PAD_B_HOME) | PAD_BIT(PAD_B_TOP) |
                       PAD_BIT(PAD_B_SELECT) | PAD_BIT(PAD_B_L2) | PAD_BIT(PAD_B_R2) |
                       PAD_BIT(PAD_B_L3) | PAD_BIT(PAD_B_R3);
     TEST_ASSERT_EQUAL_INT(0, pad_nav_codes(others, 8, c));
     for (int i = 0; i < 6; i++) TEST_ASSERT_EQUAL_HEX8(0, c[i]);
+    // PIZERO-293: Start reboots, as CTRL-ESC does on a keyboard.
+    TEST_ASSERT_EQUAL_INT(1, pad_nav_codes(PAD_BIT(PAD_B_START), 8, c));
+    TEST_ASSERT_TRUE(has_code(c, PAD_HK_REBOOT));
 }
 
 static void test_nav_codes_match_the_overlay_keys(void) {

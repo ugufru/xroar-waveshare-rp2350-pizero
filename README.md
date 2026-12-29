@@ -123,8 +123,10 @@ which it needs, and launching it switches the board to that machine by itself. T
 
    The CoCo 2's `OK` prompt appears after a few seconds. If the card or a ROM is missing, the
    screen tells you what to copy, and where.
-4. **Play a game.** Press **F12** for disks, **F9** for programs, or **F10** for cartridges. On a
-   gamepad, press **Home**. Highlight a game, then press **ENTER** (or **A** on the gamepad).
+4. **Play a game.** For a program press **F9**, for a cartridge **F10**, highlight it and press
+   **ENTER**. For a disk press **F12**, press **ENTER** on drive 0, pick the disk, then reboot with
+   **Ctrl-Esc**: its first program starts. On a gamepad, **Home**
+   opens the screens, **A** picks and **Start** reboots.
 
 To start a game automatically when the board boots, see [`AUTORUN.md`](AUTORUN.md). Every setting is
 explained in [`SETTINGS.md`](SETTINGS.md).
@@ -174,16 +176,19 @@ fitted is the plan; see [`docs/coco-zero-2-proposal.md`](docs/coco-zero-2-propos
 
 | To | Keyboard | Gamepad |
 |---|---|---|
-| Open the lists | **F12** disks, **F9** programs, **F10** cartridges, **F11** files; the INFO page is one more, Left of disks | **Home** |
+| Open the lists | **F12** drives, **F9** programs, **F10** cartridges, **F11** files; the INFO page is one more, Left of drives | **Home** |
 | Move, switch list | arrows, PgUp/PgDn, Home/End | D-pad, L1/R1 |
-| Start the highlighted game | **ENTER** | **A** |
-| Go back, close | **ESC** (or the list's own F key) | **B** (or Home) |
+| Start the highlighted program or cartridge | **ENTER** | **A** |
+| Go back, close, without rebooting | **ESC** (or the list's own F key) | **B** (or Home) |
 | Edit that game's settings | **TAB** | **X** |
 | Edit a text file: **F11** lists `SETTINGS.TXT`, `AUTORUN.TXT` and `DRIVES.TXT` (read at power-on; a mount, eject or lock in F12 rewrites it), then every text file in `/coco` itself (a `README.md`, a `LICENSE`, ASCII BASIC), then the ASCII files on each disk in a drive, named as Disk BASIC names them (`README.TXT:1`). Files on a disk open read-only. A game's own settings file is still **TAB** in its list. Files over 4 KB are listed but not opened, and the bottom row says why. A file keeps its own line endings when saved (CR, LF or CRLF), and a new one is written with the CoCo's CR | **ENTER** in **F11** | |
-| Put a disk in drive 0 to 3 | **0** to **3** | |
-| Lock the highlighted disk's drive read-only (and unlock it) | **W** | |
-| Make a new blank, formatted disk: type its name, then Enter | **N** | |
-| Rename the highlighted disk | **R** | |
+| Change what is in a drive: **ENTER** on it in **F12** opens the card, folder by folder. **ENTER** opens a folder or picks a disk, and **USE THIS FOLDER** makes the folder itself the drive. It takes effect at once, with no reboot | **ENTER** | **A** |
+| In the card browser: put the highlighted disk or folder in drive 0 to 3 and stay there | **0** to **3** | |
+| Empty the highlighted drive | **Delete** or **Backspace** | |
+| Lock the highlighted drive read-only (and unlock it) | **W** | |
+| In the card browser: make a new blank, formatted disk in this folder (type its name, then Enter) | **N** | |
+| In the card browser: rename the highlighted disk | **R** | |
+| Reboot the CoCo into Disk BASIC with the drives as they are; with `autorun = on`, drive 0's first program starts. With no screen open it asks first: **Ctrl-Esc** again reboots, **ESC** goes back | **Ctrl-Esc** | **Start**, with a screen open |
 | Save a screenshot | **Print Screen** | **M** (GameSir pads) |
 | Change the artifact colors (on, swapped, off), saved for the running game (CoCo 2) | **F8** | |
 | Volume up and down (0 to 15, saved), mute | the keyboard's **Volume Up**, **Volume Down** and **Mute** keys | |
@@ -230,10 +235,10 @@ Its limits:
 - **Gamepads:** tested with a GameSir Tegenaria Lite in its Android and automatic modes. Its
   Switch mode sends nothing (PIZERO-157).
 - **Disk writes are new** (PIZERO-66): `SAVE`, `SAVEM`, `KILL` and the rest write straight into the
-  `.DSK` on the card. Press **W** in the disk list to lock a drive read-only. A `.DSK` whose file is
+  `.DSK` on the card. Press **W** on a drive in **F12** to lock it read-only. A `.DSK` whose file is
   read-only on the card is always locked.
-- **A folder can be a disk** (PIZERO-290, new, read-only so far): put a folder's path on a drive's line
-  in `/coco/drives.txt`, such as `1 = 0:/coco/basic`, and restart. Disk BASIC sees its files as a
+- **A folder can be a disk** (PIZERO-290, new, read-only so far): in **F12**, press **ENTER** on a
+  drive, open the folder and pick **USE THIS FOLDER**. Disk BASIC sees its files as a
   floppy: `DIR 1`, `LOAD"GAME:1"`, `LOADM` and `OPEN "I"` work on the files as they are. Only names of
   up to 8 characters plus an extension of up to 3 are shown, subfolders are not, and together the
   files must fit on one floppy (68 granules, 156K); any left out are named on the serial log.

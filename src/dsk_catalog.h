@@ -53,6 +53,10 @@ enum { DSK_DIR_DSK = 0, DSK_DIR_ROOT = 1 };   // the kind's folder, then /coco
 // PIZERO-309: in the FILES list, a file inside the disk in drive d has dir
 // DSK_DIR_DRIVE0 + d and a name like "README.TXT:1". It has no card path.
 #define DSK_DIR_DRIVE0 2
+// PIZERO-293: in the drive browser's list (one folder of the card, named by
+// the caller): a folder, and a disk image.
+#define DSK_DIR_FOLDER 0xF0
+#define DSK_DIR_HERE   0xF1
 
 // The kind's own folder; dir DSK_DIR_ROOT is always /coco.
 static inline const char *cat_kind_dir(int kind) {
@@ -119,7 +123,21 @@ static inline bool dsk_cat_add(struct dsk_catalog *c, const char *fname,
     return true;
 }
 
-// Order: case-insensitive by name. In the FILES list (PIZERO-296) the files
+// PIZERO-293: one entry of the folder the drive browser shows: a folder, or
+// a disk image. Anything else is left out, as are names starting with a dot.
+static inline bool dsk_cat_add_browse(struct dsk_catalog *c, const char *fname, bool is_dir) {
+    if (!fname || !fname[0] || fname[0] == '.') return false;
+    if (!is_dir && !cat_accepts(CAT_DSK, fname, false)) return false;
+    if (strlen(fname) >= DSK_NAME_MAX) { c->skipped_long++; return false; }
+    if (dsk_cat_find_name(c, fname) >= 0) return false;
+    if (c->n >= DSK_CAT_MAX) { c->skipped_full++; return false; }
+    struct dsk_entry *e = &c->e[c->n++];
+    strcpy(e->name, fname);
+    e->dir = is_dir ? DSK_DIR_FOLDER : DSK_DIR_HERE;
+    return true;
+}
+
+// Order: case-insensitive by name; the browser's folders before its disks. In the FILES list (PIZERO-296) the files
 // in /coco itself come before those in its folders.
 static inline int dsk_cat_cmp(int kind, const char *a, const char *b) {
     if (kind == CAT_TEXT) {
@@ -150,7 +168,9 @@ static inline void dsk_cat_sort(struct dsk_catalog *c) {
     for (int i = 1; i < c->n; i++) {
         struct dsk_entry t = c->e[i];
         int j = i - 1;
-        while (j >= 0 && dsk_cat_cmp(c->kind, c->e[j].name, t.name) > 0) {
+        while (j >= 0) {
+            bool fj = c->e[j].dir == DSK_DIR_FOLDER, ft = t.dir == DSK_DIR_FOLDER;
+            if (fj != ft ? fj : dsk_cat_cmp(c->kind, c->e[j].name, t.name) <= 0) break;
             c->e[j + 1] = c->e[j];
             j--;
         }

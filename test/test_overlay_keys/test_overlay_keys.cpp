@@ -21,9 +21,9 @@ void tearDown(void) {}
 static struct ovk_state s;
 static uint32_t frame;
 
-static struct ovk_result press(uint8_t a, uint8_t b = 0) {
+static struct ovk_result press(uint8_t a, uint8_t b = 0, uint8_t mods = 0) {
     uint8_t c[6] = { a, b, 0, 0, 0, 0 };
-    return ovk_report(&s, c, frame);
+    return ovk_report(&s, mods, c, frame);
 }
 static struct ovk_result none(void) { return press(0); }
 
@@ -199,11 +199,19 @@ static void test_overlay_words_fit_and_print(void) {
     const char *one_line[] = { OVL_TITLE_DSK, OVL_TITLE_BIN, OVL_TITLE_CART, OVL_TITLE_FILES,
                                OVL_TITLE_INFO,
                                OVL_LEGEND_DSK, OVL_LEGEND_BIN, OVL_LEGEND_CART, OVL_LEGEND_FILES,
-                               OVL_LEGEND_INFO };
+                               OVL_LEGEND_INFO, OVL_LEGEND_BROWSE, OVL_REBOOT_ASK,
+                               OVL_REBOOT_YES, OVL_REBOOT_NO };
     for (unsigned i = 0; i < sizeof one_line / sizeof one_line[0]; i++)
         TEST_ASSERT_TRUE_MESSAGE(strlen(one_line[i]) <= CARD_COLS, one_line[i]);
-    const char *wrapped[] = { OVL_EMPTY_DSK, OVL_EMPTY_BIN, OVL_EMPTY_CART };
-    for (unsigned i = 0; i < 3; i++)                       // drawn at 28 wide, 6 rows
+    for (int i = 0; i < OVL_HELP_LINES; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(strlen(k_ovl_drives_help[i]) <= CARD_COLS, k_ovl_drives_help[i]);
+        for (const char *p = k_ovl_drives_help[i]; *p; p++) TEST_ASSERT_TRUE(card_printable(*p));
+    }
+    char more[64];
+    snprintf(more, sizeof more, OVL_MORE, 9999);
+    TEST_ASSERT_TRUE(strlen(more) <= CARD_COLS);
+    const char *wrapped[] = { OVL_EMPTY_BIN, OVL_EMPTY_CART };
+    for (unsigned i = 0; i < 2; i++)                       // drawn at 28 wide, 6 rows
         TEST_ASSERT_TRUE_MESSAGE(rows_needed(wrapped[i], 28) <= 6, wrapped[i]);
     char skipped[64];
     snprintf(skipped, sizeof skipped, OVL_SKIPPED, 128);  // worst case
@@ -212,7 +220,9 @@ static void test_overlay_words_fit_and_print(void) {
                           OVL_TITLE_INFO, OVL_LEGEND_INFO,
                           OVL_LEGEND_DSK, OVL_LEGEND_BIN, OVL_LEGEND_CART, OVL_LEGEND_FILES,
                           OVL_NO_SETTINGS,
-                          OVL_EMPTY_DSK, OVL_EMPTY_BIN, OVL_EMPTY_CART, skipped };
+                          OVL_LEGEND_BROWSE, OVL_USE_FOLDER, OVL_REBOOT_ASK,
+                          OVL_REBOOT_YES, OVL_REBOOT_NO, more,
+                          OVL_EMPTY_BIN, OVL_EMPTY_CART, skipped };
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++)
         for (const char *p = all[i]; *p; p++)
             TEST_ASSERT_TRUE_MESSAGE(card_printable(*p), all[i]);
@@ -312,6 +322,60 @@ static void test_tab_edits_the_highlighted_entry(void) {
     TEST_ASSERT_FALSE(press(HK_TAB).swallow);            // closed: Tab is the CoCo's
 }
 
+// PIZERO-293: CTRL-ESC reboots; plain ESC never does.
+static void test_ctrl_esc_while_running_asks_first(void) {
+    const uint8_t ctrl[2] = { 0x01, 0x10 };              // left and right Ctrl
+    for (int i = 0; i < 2; i++) {
+        ovk_init(&s);
+        struct ovk_result r = press(HK_ESC, 0, ctrl[i]);
+        TEST_ASSERT_EQUAL_UINT8(OVK_CONFIRM, r.action);
+        TEST_ASSERT_TRUE(r.swallow);                     // BASIC sees no BREAK
+        TEST_ASSERT_TRUE(s.open);
+        TEST_ASSERT_EQUAL_UINT8(OVK_NONE, press(HK_ESC, 0, ctrl[i]).action);   // still held: not a yes
+        press(0, 0, ctrl[i]);
+        // Nothing else answers it, F keys and ENTER included.
+        const uint8_t other[] = { 0x28, HK_F12, HK_F9, HK_DOWN, HK_1, HK_DEL, HK_TAB };
+        for (unsigned k = 0; k < sizeof other; k++) {
+            r = press(other[k]);
+            TEST_ASSERT_EQUAL_UINT8(OVK_NONE, r.action);
+            TEST_ASSERT_TRUE(r.swallow);
+            none();
+        }
+        TEST_ASSERT_TRUE(s.confirm);
+        TEST_ASSERT_EQUAL_UINT8(OVK_REBOOT, press(HK_ESC, 0, ctrl[i]).action);
+    }
+    ovk_init(&s);
+    press(HK_ESC, 0, 0x01); none();
+    TEST_ASSERT_EQUAL_UINT8(OVK_CLOSE, press(HK_ESC).action);   // ESC: no
+    TEST_ASSERT_FALSE(s.open);
+    TEST_ASSERT_FALSE(s.confirm);
+    none();
+    TEST_ASSERT_FALSE(press(HK_ESC).swallow);            // and ESC is BREAK again
+    TEST_ASSERT_FALSE(press(0, 0, 0x01).swallow);        // Ctrl alone is not ours
+}
+
+static void test_ctrl_esc_in_the_overlay_reboots(void) {
+    open_with(4);
+    TEST_ASSERT_EQUAL_UINT8(OVK_REBOOT, press(HK_ESC, 0, 0x01).action);
+    TEST_ASSERT_TRUE(s.open);                            // the caller closes it, if it can
+    none();
+    s.nested = true;                                     // from the browser too
+    TEST_ASSERT_EQUAL_UINT8(OVK_REBOOT, press(HK_ESC, 0, 0x01).action);
+    none();
+    TEST_ASSERT_EQUAL_UINT8(OVK_REBOOT, press(HK_REBOOT).action);   // the pad's Start
+}
+
+static void test_nested_esc_goes_back_and_eject(void) {
+    open_with(4);
+    TEST_ASSERT_EQUAL_UINT8(OVK_EJECT, press(HK_DEL).action); none();
+    TEST_ASSERT_EQUAL_UINT8(OVK_EJECT, press(HK_BKSP).action); none();
+    s.nested = true;
+    TEST_ASSERT_EQUAL_UINT8(OVK_BACK, press(HK_ESC).action);
+    TEST_ASSERT_TRUE(s.open); none();
+    s.nested = false;
+    TEST_ASSERT_EQUAL_UINT8(OVK_CLOSE, press(HK_ESC).action);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_closed_passes_everything_but_f12);
@@ -334,5 +398,8 @@ int main(void) {
     RUN_TEST(test_another_f_key_switches_list);
     RUN_TEST(test_closed_f_keys_are_claimed_other_keys_are_not);
     RUN_TEST(test_tab_edits_the_highlighted_entry);
+    RUN_TEST(test_ctrl_esc_while_running_asks_first);
+    RUN_TEST(test_ctrl_esc_in_the_overlay_reboots);
+    RUN_TEST(test_nested_esc_goes_back_and_eject);
     return UNITY_END();
 }

@@ -55,7 +55,7 @@ below), then `settings.txt`, then the game's file on top. Launching something
 without a file of its own goes back to plain `settings.txt`.
 
 To make or change one on the CoCo Zero, open the game's list (**F9**
-programs, **F10** cartridges, **F12** disks), highlight it and press **TAB**.
+programs, **F10** cartridges, **F12** drives), highlight it and press **TAB**.
 A new file starts as a few commented examples. Ctrl-S saves; if that game is
 the one running, the change applies straight away, otherwise it applies the
 next time the game starts. A game called `SETTINGS` or `AUTORUN` cannot have
@@ -195,8 +195,8 @@ style pads), and each can be one of:
 The center **Home** button is not in the list: it always opens and closes
 the overlay lists (the F9 to F12 screens). While a list is open, the D-pad
 moves (left and right switch lists), **A** (bottom) selects, **B** (right)
-goes back, L1 and R1 page, and X (left) edits the highlighted game's own
-settings file.
+goes back, L1 and R1 page, X (left) edits the highlighted game's own
+settings file, and Start reboots the CoCo with the drives as they are.
 
 `dpad = arrows` makes the D-pad press the arrow keys instead of moving the
 joystick, for the many games that read the arrow keys. `dpad = joystick` is

@@ -1776,8 +1776,9 @@ static void boot_page(const char *title, const char *body, const char *detail) {
 // line and the running program is left alone. Once accepted, the overlay
 // closes and loop() performs the launch before its next frame.
 //
-//   DISK  that disk into drive 0 (other drives kept), Disk BASIC, cold boot,
-//         then type RUN"X" or LOADM"X":EXEC for the disk's first program.
+//   DISK  reboot (PIZERO-293, CTRL-ESC): Disk BASIC with the drives as they
+//         are, cold boot, then type RUN"X" or LOADM"X":EXEC for the first
+//         program in drive 0. The path is not used: drive 0 decides.
 //   BIN   no cartridge, cold boot, let BASIC settle, load and jump: the same
 //         as @DIRECT at power-on.
 //   CART  install it, cold boot; the cart FIRQ takes the machine to $C000.
@@ -1859,6 +1860,10 @@ static bool install_cart_file(const char *path) {
 }
 
 static bool overlay_launch_request(int kind, const char *path, char *msg, size_t msg_sz) {
+    if (kind == CAT_DSK) {                    // PIZERO-293: what drive 0 holds
+        path = coco_boot_drive_path(0);
+        if (!path) path = "";
+    }
     if (strlen(path) >= sizeof g_launch_path) return false;
     FILINFO fi;
     switch (kind) {
@@ -1928,6 +1933,10 @@ static bool disk_run_command(char *out, size_t out_sz) {
 static void perform_launch(void) {
     int kind = g_launch_kind;
     g_launch_kind = -1;
+    if (kind == CAT_DSK) {                    // PIZERO-293
+        const char *p0 = coco_boot_drive_path(0);
+        snprintf(g_launch_path, sizeof g_launch_path, "%s", p0 ? p0 : "");
+    }
 #ifdef COCO3
     // PIZERO-135: a game for the other machine restarts the board as it.
     bool want = machine_wanted(g_launch_path);
@@ -1941,11 +1950,10 @@ static void perform_launch(void) {
     g_autotype = nullptr;                         // drop anything still queued
     g_bin_settle = 0;
     Serial.printf("[launch] %s %s\r\n",
-                  kind == CAT_DSK ? "disk" : kind == CAT_BIN ? "program" : "cart",
+                  kind == CAT_DSK ? "reboot, drive 0:" : kind == CAT_BIN ? "program" : "cart",
                   g_launch_path);
     switch (kind) {
     case CAT_DSK: {
-        if (!coco_boot_mount_drive(0, g_launch_path)) return;
         char rom[80];
         if (!coco_boot_resolve_cart("disk11.rom", rom, sizeof rom) || !install_cart_file(rom)) return;
         coco_machine_install_disk_reader(coco_boot_disk_read_sector);
@@ -3665,10 +3673,10 @@ void tuh_hid_report_received_cb(uint8_t daddr, uint8_t idx,
             bool home_new = home && !home_held;
             home_held = home;
             if (!disk_overlay_is_open() && home_new && g_machine_running) {
-                disk_overlay_open();
+                pad_nav_codes(st.buttons, st.dpad, g_pad_nav);
+                disk_overlay_open(g_pad_nav);      // what is held now is not a press
                 g_audio_paused = true;
                 home_armed = false;                // this press opened it
-                pad_nav_codes(st.buttons, st.dpad, g_pad_nav);
             } else if (disk_overlay_is_open()) {
                 if (!home) home_armed = true;      // let go: the next press closes
                 uint8_t nav[6];

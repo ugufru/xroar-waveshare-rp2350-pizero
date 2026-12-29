@@ -339,10 +339,11 @@ static const char *const PAD_BUTTON_NAMES[PAD_BUTTONS] = {
 // overlay already understands (HID usages, overlay_keys.h), which main.cpp
 // merges with the keyboard's own: D-pad = arrows (up/down move, left/right
 // switch lists), A (bottom) = ENTER, B (right) = ESC, L1/R1 = PgUp/PgDn,
-// X (left) = TAB. Home is main.cpp's job: it opens the overlay, and closes it
+// X (left) = TAB, Start = reboot (PIZERO-293). Home is main.cpp's job: it opens the overlay, and closes it
 // once it has been let go since opening (else the press that opened it would
 // close it again).
 #define PAD_HK_ENTER 0x28
+#define PAD_HK_REBOOT 0x68     // overlay_keys.h HK_REBOOT
 #define PAD_HK_ESC   0x29
 #define PAD_HK_TAB   0x2B
 #define PAD_HK_PGUP  0x4B
@@ -368,6 +369,7 @@ static inline int pad_nav_codes(uint16_t buttons, uint8_t dpad, uint8_t codes[6]
     if (buttons & PAD_BIT(PAD_B_L1)) PAD_NAV_ADD(PAD_HK_PGUP);
     if (buttons & PAD_BIT(PAD_B_R1)) PAD_NAV_ADD(PAD_HK_PGDN);
     if (buttons & PAD_BIT(PAD_B_LEFT)) PAD_NAV_ADD(PAD_HK_TAB);
+    if (buttons & PAD_BIT(PAD_B_START)) PAD_NAV_ADD(PAD_HK_REBOOT);
 #undef PAD_NAV_ADD
     return n;
 }

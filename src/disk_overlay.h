@@ -1,7 +1,7 @@
 // disk_overlay.h: the F12 overlay (PIZERO-81, PIZERO-114, PIZERO-136).
 //
-// F12 opens a 6847-style list over the running machine, which pauses.
-// Left/Right switch between disks, programs and cartridges; see
+// F12 opens a 6847-style screen over the running machine, which pauses: the
+// four drives. Left/Right go to the programs, cartridges, files and INFO; see
 // disk_overlay.cpp for what each list's keys do. F12 or ESC close it and the
 // machine carries on. Key rules: overlay_keys.h.
 
@@ -15,8 +15,9 @@
 // framebuffer(s), so it supplies this.
 typedef void (*disk_overlay_present_fn)(void);
 
-// ENTER on an entry: kind is enum cat_kind (dsk_catalog.h), path the FatFs
-// path. Return true to accept, and the overlay closes; the caller performs
+// ENTER on a program or cartridge: kind is enum cat_kind (dsk_catalog.h), path
+// the FatFs path. CTRL-ESC (PIZERO-293): kind CAT_DSK and an empty path,
+// reboot with the drives as they are. Return true to accept, and the overlay closes; the caller performs
 // the launch from loop(). Return false with a short reason in msg (card
 // text, upper case, at most msg_sz - 1 characters) and the overlay stays.
 typedef bool (*disk_overlay_launch_fn)(int kind, const char *path,
@@ -42,7 +43,9 @@ void disk_overlay_frame(uint32_t frame);
 
 bool disk_overlay_is_open(void);
 
-// Open from something other than F12 (the BOOT button, PIZERO-128).
-void disk_overlay_open(void);
+// Open from something other than F12 (the BOOT button, PIZERO-128; the pad's
+// Home). held: the overlay keys down now, so they are not taken as new
+// presses, or NULL.
+void disk_overlay_open(const uint8_t held[6]);
 
 #endif  // DISK_OVERLAY_H

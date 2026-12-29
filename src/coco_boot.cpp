@@ -36,6 +36,7 @@ extern "C" {
 #include "rsdos_file.h"         // PIZERO-309: files inside a .DSK, host-tested
 #include "rsdos_dir.h"          // the directory track and sectors
 #include "dmk.h"                // PIZERO-320: DMK images, host-tested
+#include "drive_browse.h"       // PIZERO-293: card paths, host-tested
 #include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
@@ -358,6 +359,38 @@ extern "C" int coco_boot_rescan(int kind) {
         for (unsigned d = 0; d < COCO_NDRIVE; d++) dsk_cat_add_path(&g_dsk_cat, coco_boot_drive_path(d));
     cat_scan_dir(cat_kind_dir(kind), DSK_DIR_DSK);
     cat_scan_dir("0:/coco", DSK_DIR_ROOT);
+    dsk_cat_sort(&g_dsk_cat);
+    return g_dsk_cat.n;
+}
+
+// PIZERO-293: one folder for the drive browser. What the drives hold from
+// it goes in first, so a full folder never hides it (as PIZERO-312).
+extern "C" int coco_boot_browse(const char *dir) {
+    if (!g_cat) g_cat = (struct dsk_catalog *)malloc(sizeof *g_cat);
+    struct ws { DIR d; FILINFO fi; char path[BRW_PATH_MAX]; };
+    struct ws *w = (struct ws *)malloc(sizeof *w);
+    if (!g_cat || !w) {
+        Serial.print("[dsk] no memory to browse\r\n");
+        free(w);
+        return -1;
+    }
+    dsk_cat_clear(&g_dsk_cat, CAT_DSK);
+    if (f_opendir(&w->d, dir) != FR_OK) { free(w); return -1; }
+    for (unsigned d = 0; d < COCO_NDRIVE; d++) {
+        const char *p = coco_boot_drive_path(d);
+        if (!p || !brw_norm(p, w->path, sizeof w->path) || brw_is_root(w->path)) continue;
+        char leaf[DSK_NAME_MAX];
+        if (snprintf(leaf, sizeof leaf, "%s", brw_leaf(w->path)) >= (int)sizeof leaf) continue;
+        if (brw_up(w->path) && !strcasecmp(w->path, dir))
+            dsk_cat_add_browse(&g_dsk_cat, leaf, coco_boot_drive_is_dir(d));
+    }
+    while (f_readdir(&w->d, &w->fi) == FR_OK && w->fi.fname[0]) {
+        if (w->fi.fattrib & (AM_HID | AM_SYS)) continue;
+        dsk_cat_add_browse(&g_dsk_cat, w->fi.fname, (w->fi.fattrib & AM_DIR) != 0);
+    }
+    f_closedir(&w->d);
+    free(w);
+    watchdog_update();
     dsk_cat_sort(&g_dsk_cat);
     return g_dsk_cat.n;
 }
@@ -1001,8 +1034,7 @@ static void dirv_close_file(unsigned d) {
 static bool dirv_path(unsigned d, const struct dirv_file *f, char *out, size_t out_sz) {
     char name[13];
     if (!decb_to_host(f->name, f->name + 8, name, sizeof name)) return false;
-    int n = snprintf(out, out_sz, "%s/%s", g_dsk_path[d], name);
-    return n > 0 && (size_t)n < out_sz;
+    return brw_join(g_dsk_path[d], name, out, out_sz);
 }
 
 // List drive d's directory and, if it is not what the view was built from,
@@ -1316,6 +1348,10 @@ extern "C" bool coco_boot_mount_drive(unsigned drive, const char *path) {
     return true;
 }
 
+extern "C" bool coco_boot_drive_is_dir(unsigned drive) {
+    return drive < COCO_NDRIVE && g_dsk_open[drive] && g_dsk_dir(drive);
+}
+
 extern "C" bool coco_boot_drive_protected(unsigned drive) {
     return drive < COCO_NDRIVE && g_dsk_open[drive] && (g_dsk_wp(drive) || !g_dsk_rw(drive));
 }
@@ -1375,19 +1411,15 @@ extern "C" bool coco_boot_attach_dsk(const char *path) {
     return coco_boot_mount_drive(0, path);
 }
 
-// PIZERO-193: a new blank disk, /coco/dsk/NAME.DSK. 35 tracks x 18 sectors
+// PIZERO-193: a new blank disk, DIR/NAME.DSK (PIZERO-293: in the folder on
+// show). 35 tracks x 18 sectors
 // x 256 bytes of $FF is exactly what DSKINI leaves: every FAT granule free,
 // every directory entry unused. Written as .tmp and renamed, so a power cut
 // never leaves a short image under the real name. The machine is paused
 // under the overlay, so the ~160 KB write may take its time; the watchdog
 // is fed per block. Returns 0, or COCO_NEWDSK_EXISTS / COCO_NEWDSK_FAILED.
-extern "C" int coco_boot_create_blank_dsk(const char *base, char *name, size_t name_sz) {
-    const char *dir = cat_kind_dir(CAT_DSK);
-    FRESULT fr = f_mkdir(dir);
-    if (fr != FR_OK && fr != FR_EXIST) {
-        Serial.printf("[dsk] new: mkdir %s failed (%d)\n", dir, fr);
-        return COCO_NEWDSK_FAILED;
-    }
+extern "C" int coco_boot_create_blank_dsk(const char *dir, const char *base, char *name, size_t name_sz) {
+    FRESULT fr;
     // PIZERO-324: working memory on the heap (about 1.4 KB), only while the
     // disk is written: this runs inside the F12 key handler, under the USB
     // task, and on the stack it took core 0 to about 3,800 of its 4,096.
@@ -1398,7 +1430,7 @@ extern "C" int coco_boot_create_blank_dsk(const char *base, char *name, size_t n
     uint8_t *blank = w->blank;
     FIL &f = w->f;
     snprintf(name, name_sz, "%s.DSK", base);
-    snprintf(path, sizeof w->path, "%s/%s", dir, name);
+    if (!brw_join(dir, name, path, sizeof w->path)) { free(w); return COCO_NEWDSK_FAILED; }
     if (f_stat(path, &w->fi) == FR_OK) { free(w); return COCO_NEWDSK_EXISTS; }
     snprintf(tmp, sizeof w->tmp, "%s.tmp", path);
     fr = f_open(&f, tmp, FA_WRITE | FA_CREATE_ALWAYS);

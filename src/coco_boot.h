@@ -29,6 +29,10 @@ bool coco_boot_find_default_dsk(char *out, size_t out_sz);
 // (enum cat_kind in dsk_catalog.h). Returns the number of entries listed.
 struct dsk_catalog;
 int coco_boot_rescan(int kind);
+// PIZERO-293: the same list filled with one folder of the card: its folders
+// and disk images (dsk_cat_add_browse). -1 if the folder cannot be read.
+int coco_boot_browse(const char *dir);
+bool coco_boot_drive_is_dir(unsigned drive);   // a folder in the drive (PIZERO-290)
 // PIZERO-273: the list from the last coco_boot_rescan, or null when none
 // is held (released, or no memory for it).
 const struct dsk_catalog *coco_boot_dsk_catalog(void);
@@ -141,11 +145,11 @@ void coco_boot_disk_tick(void);       // once a frame: syncs a drive idle for 1.
 // file (set returns false otherwise). Remembered in drives.txt.
 bool coco_boot_drive_protected(unsigned drive);
 
-// PIZERO-193: create /coco/dsk/BASE.DSK, a blank formatted disk; the file
+// PIZERO-193: create DIR/BASE.DSK, a blank formatted disk; the file
 // name goes to `name`. 0, or one of the two errors.
 #define COCO_NEWDSK_EXISTS 1
 #define COCO_NEWDSK_FAILED 2
-int coco_boot_create_blank_dsk(const char *base, char *name, size_t name_sz);
+int coco_boot_create_blank_dsk(const char *dir, const char *base, char *name, size_t name_sz);
 // PIZERO-196: rename old_path (a full path) to BASE.DSK beside it; same errors.
 int coco_boot_rename_dsk(const char *old_path, const char *base, char *name, size_t name_sz);
 bool coco_boot_set_drive_protected(unsigned drive, bool on);

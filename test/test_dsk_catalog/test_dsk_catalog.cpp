@@ -217,10 +217,28 @@ static void test_text_list_paths_order_and_leaf(void) {
     TEST_ASSERT_EQUAL_INT(1, cat.skipped_long);
 }
 
+// PIZERO-293: the drive browser's list: folders, then disk images.
+static void test_browse_list(void) {
+    static struct dsk_catalog c;
+    dsk_cat_clear(&c, CAT_DSK);
+    TEST_ASSERT_TRUE(dsk_cat_add_browse(&c, "zork.dsk", false));
+    TEST_ASSERT_TRUE(dsk_cat_add_browse(&c, "roms", true));
+    TEST_ASSERT_TRUE(dsk_cat_add_browse(&c, "ANTS.DMK", false));
+    TEST_ASSERT_TRUE(dsk_cat_add_browse(&c, "Basic", true));
+    TEST_ASSERT_FALSE(dsk_cat_add_browse(&c, "settings.txt", false));
+    TEST_ASSERT_FALSE(dsk_cat_add_browse(&c, ".Trashes", true));
+    TEST_ASSERT_FALSE(dsk_cat_add_browse(&c, "ZORK.DSK", false));       // added already
+    dsk_cat_sort(&c);
+    static const char *const want[] = { "Basic", "roms", "ANTS.DMK", "zork.dsk" };
+    TEST_ASSERT_EQUAL_INT(4, c.n);
+    for (int i = 0; i < 4; i++) TEST_ASSERT_EQUAL_STRING(want[i], c.e[i].name);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_text_list_skips_by_name);
     RUN_TEST(test_text_list_paths_order_and_leaf);
+    RUN_TEST(test_browse_list);
     RUN_TEST(test_only_dsk_files_count);
     RUN_TEST(test_directories_and_dotfiles_are_skipped);
     RUN_TEST(test_list_is_sorted_case_insensitively);

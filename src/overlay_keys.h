@@ -17,10 +17,15 @@
 // F11 files, F12 disks. Closed, the key opens the overlay on its list; open
 // on another list, it switches; open on its own list, it closes.
 //
+// CTRL-ESC (either Ctrl key) reboots the CoCo with the
+// drives as they are (PIZERO-293). Open, it does it at once; closed, it opens
+// on a "Reboot?" question, where CTRL-ESC again means yes, ESC means no,
+// and nothing else does anything. Plain ESC never reboots.
+//
 // Keys while open: Up/Down move (wrapping), PgUp/PgDn/Home/End jump
-// (clamped), Left/Right step through the lists, ENTER starts the highlighted
-// entry, 0-3 toggle the highlighted disk in that drive, ESC closes. Held
-// Up/Down repeat.
+// (clamped), Left/Right step through the lists, ENTER picks the highlighted
+// entry, 0-3 name a drive, ESC closes, or goes back when `nested` (the card
+// browser over DRIVES). Held Up/Down repeat.
 
 #ifndef OVERLAY_KEYS_H
 #define OVERLAY_KEYS_H
@@ -37,6 +42,10 @@
 #define HK_N      0x11   // PIZERO-193: a new blank disk
 #define HK_R      0x15   // PIZERO-196: rename the highlighted disk
 #define HK_W      0x1A   // PIZERO-66: write-protect the highlighted disk's drive
+#define HK_BKSP   0x2A   // PIZERO-293: empty the highlighted drive, as Delete
+#define HK_DEL    0x4C
+#define HK_REBOOT 0x68   // F13, standing for CTRL-ESC: the gamepad's Start
+#define HK_MOD_CTRL 0x11 // either Ctrl key, in the modifier byte
 #define HK_F9     0x42
 #define HK_F10    0x43
 #define HK_F11    0x44
@@ -54,22 +63,36 @@
 // The overlay's fixed words, here so the host test can check they fit the
 // 32-column card and use only characters the 6847 can draw.
 // One set per list, indexed by enum cat_kind (DSK, BIN, CART).
-#define OVL_TITLE_DSK    "< DISKS >"
+#define OVL_TITLE_DSK    "< DRIVES >"
 #define OVL_TITLE_BIN    "< PROGRAMS >"
 #define OVL_TITLE_CART   "< CARTRIDGES >"
 #define OVL_TITLE_FILES  "< FILES >"          // PIZERO-146: text files to edit
 #define OVL_TITLE_INFO   "< INFO >"           // PIZERO-156: firmware and board
 // PIZERO-154: the F keys switch lists now, so '<> TYPE' made way for Tab.
-#define OVL_LEGEND_DSK   "0-3 DRIVE W LOCK N NEW R REN TAB"
+#define OVL_LEGEND_DSK   ""                   // the help lines are in the list's spare rows
+#define OVL_LEGEND_BROWSE "ENTER PICK N NEW R RENAME ESC"
+#define OVL_USE_FOLDER   "USE THIS FOLDER"
+#define OVL_HELP_LINES   6
+static const char *const k_ovl_drives_help[OVL_HELP_LINES] = {
+    "ENTER    PICK A DISK OR FOLDER",
+    "DEL      EMPTY THE DRIVE",
+    "W        LOCK, READ-ONLY",
+    "TAB      THE DISK'S SETTINGS",
+    "CTRL-ESC REBOOT WITH THESE",
+    "ESC      BACK, NO REBOOT",
+};
+#define OVL_REBOOT_ASK   "REBOOT?"
+#define OVL_REBOOT_YES   "CTRL-ESC  REBOOT"
+#define OVL_REBOOT_NO    "ESC       GO BACK"
 #define OVL_LEGEND_BIN   "ENTER RUN  TAB SETTINGS"
 #define OVL_LEGEND_CART  "ENTER START  TAB SETTINGS"
 #define OVL_LEGEND_FILES "ENTER EDIT  ESC EXIT"
 #define OVL_LEGEND_INFO  "ESC TO CLOSE"
 #define OVL_NO_SETTINGS  "THAT NAME CANNOT HAVE SETTINGS"
-#define OVL_EMPTY_DSK    "NO DISK IMAGES FOUND. PUT .DSK OR .DMK FILES IN /COCO/DSK ON THE SD CARD."
 #define OVL_EMPTY_BIN    "NO PROGRAMS FOUND. PUT .BIN FILES IN /COCO/BIN ON THE SD CARD."
 #define OVL_EMPTY_CART   "NO CARTRIDGES FOUND. PUT .CCC FILES IN /COCO/CART ON THE SD CARD."
 #define OVL_SKIPPED      "%d NAME(S) TOO LONG, NOT SHOWN"
+#define OVL_MORE         "%d MORE IN HERE, NOT SHOWN"
 #define OVL_NO_MEMORY    "NO MEMORY FOR THE LIST"   // PIZERO-273
 
 // The lists, in Left/Right order. The catalogue lists share enum cat_kind's
@@ -86,9 +109,13 @@ enum ovk_action {
     OVK_OPEN,        // caller: release all CoCo keys, rescan, draw
     OVK_CLOSE,       // caller: copy this report into its previous-codes, resume
     OVK_MOVED,       // selection changed: redraw
-    OVK_DRIVE,       // toggle the highlighted disk in drive `drive`
+    OVK_DRIVE,       // a digit: drive `drive`
     OVK_KIND,        // switch list: `drive` holds the direction, -1 or +1
-    OVK_LAUNCH,      // ENTER: start the highlighted entry
+    OVK_LAUNCH,      // ENTER: pick or start the highlighted entry
+    OVK_BACK,        // ESC when nested: back one screen (PIZERO-293)
+    OVK_EJECT,       // Delete or Backspace: empty the highlighted drive
+    OVK_CONFIRM,     // CTRL-ESC while closed: opened on the question
+    OVK_REBOOT,      // CTRL-ESC while open: the caller closes if it can
     OVK_GOTO,        // an F key: switch to list `drive` (already set in list)
     OVK_EDIT,        // Tab: edit the highlighted entry's settings (PIZERO-154)
     OVK_NEW,         // N: create a blank disk (PIZERO-193)
@@ -104,6 +131,8 @@ struct ovk_result {
 
 struct ovk_state {
     bool     open;
+    bool     confirm;    // PIZERO-293: open on the "Reboot?" question
+    bool     nested;     // the caller's: ESC goes back rather than closing
     int      list;       // OVK_LIST_*: the list on show (the caller keeps it
                          // current when Left/Right change it)
     uint8_t  prev[6];    // the last report, for edge detection
@@ -172,8 +201,10 @@ static inline void ovk_set_count(struct ovk_state *s, int n) {
 // Feed one HID report. `frame` is a free-running frame counter, used only to
 // time key repeat.
 static inline struct ovk_result ovk_report(struct ovk_state *s,
-                                           const uint8_t codes[6], uint32_t frame) {
+                                           uint8_t mods, const uint8_t codes[6], uint32_t frame) {
     struct ovk_result r = { OVK_NONE, -1, false };
+    bool esc = ovk_newly(s, codes, HK_ESC);
+    bool reboot = (esc && (mods & HK_MOD_CTRL)) || ovk_newly(s, codes, HK_REBOOT);
 
     int fk = ovk_newly_fkey(s, codes);
     if (!s->open) {
@@ -184,14 +215,31 @@ static inline struct ovk_result ovk_report(struct ovk_state *s,
             r.action = OVK_OPEN;
             r.drive = (int8_t)fk;
             r.swallow = true;
+        } else if (reboot) {
+            s->open = s->confirm = true;
+            s->held = 0;
+            r.action = OVK_CONFIRM;
+            r.swallow = true;
         }
         memcpy(s->prev, codes, 6);
         return r;
     }
 
     r.swallow = true;              // open: nothing reaches the CoCo
-    if (ovk_newly(s, codes, HK_ESC) || (fk >= 0 && fk == s->list)) {
-        s->open = false;
+    if (reboot) {
+        r.action = OVK_REBOOT;
+        memcpy(s->prev, codes, 6);
+        return r;
+    }
+    if (s->confirm && !esc) { memcpy(s->prev, codes, 6); return r; }
+    if (esc && s->nested && !s->confirm) {
+        s->held = 0;
+        r.action = OVK_BACK;
+        memcpy(s->prev, codes, 6);
+        return r;
+    }
+    if (esc || (fk >= 0 && fk == s->list)) {
+        s->open = s->confirm = false;
         s->held = 0;
         r.action = OVK_CLOSE;
         memcpy(s->prev, codes, 6);
@@ -224,6 +272,8 @@ static inline struct ovk_result ovk_report(struct ovk_state *s,
         if (s->n > 0) r.action = OVK_LAUNCH;
     } else if (ovk_newly(s, codes, HK_TAB)) {
         if (s->n > 0) r.action = OVK_EDIT;
+    } else if (ovk_newly(s, codes, HK_DEL) || ovk_newly(s, codes, HK_BKSP)) {
+        if (s->n > 0) r.action = OVK_EJECT;
     } else if (ovk_newly(s, codes, HK_W)) {
         if (s->n > 0) r.action = OVK_PROTECT;
     } else if (ovk_newly(s, codes, HK_N)) {
@@ -252,7 +302,7 @@ static inline struct ovk_result ovk_report(struct ovk_state *s,
 // Call once a frame while open: auto-repeat for a held Up/Down. Returns
 // OVK_MOVED when the selection changed.
 static inline uint8_t ovk_tick(struct ovk_state *s, uint32_t frame) {
-    if (!s->open || !s->held || (int32_t)(frame - s->next_repeat) < 0) return OVK_NONE;
+    if (!s->open || s->confirm || !s->held || (int32_t)(frame - s->next_repeat) < 0) return OVK_NONE;
     int before = s->sel;
     ovk_step(s, s->held == HK_DOWN ? +1 : -1, true);
     s->next_repeat = frame + OVK_REPEAT_RATE;
