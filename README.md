@@ -232,6 +232,12 @@ Its limits:
 - **Disk writes are new** (PIZERO-66): `SAVE`, `SAVEM`, `KILL` and the rest write straight into the
   `.DSK` on the card. Press **W** in the disk list to lock a drive read-only. A `.DSK` whose file is
   read-only on the card is always locked.
+- **A folder can be a disk** (PIZERO-290, new, read-only so far): put a folder's path on a drive's line
+  in `/coco/drives.txt`, such as `1 = 0:/coco/basic`, and restart. Disk BASIC sees its files as a
+  floppy: `DIR 1`, `LOAD"GAME:1"`, `LOADM` and `OPEN "I"` work on the files as they are. Only names of
+  up to 8 characters plus an extension of up to 3 are shown, subfolders are not, and together the
+  files must fit on one floppy (68 granules, 156K); any left out are named on the serial log.
+  An ASCII BASIC program needs CR line ends to `LOAD`.
 - **DMK disks are new** (PIZERO-320): a `.dmk` mounts like a `.dsk`, as does a DMK that has been
   named `.dsk`, since the header gives it away. Reads and writes work on double-density 256-byte
   sectors, side 0, which is what Disk BASIC uses. A DMK whose header says read-only is locked.

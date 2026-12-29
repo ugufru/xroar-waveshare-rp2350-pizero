@@ -21,6 +21,7 @@
 
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
+#include "../../src/dir_drive.h"
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -371,6 +372,145 @@ static void test_typing(void) {
     }
 }
 
+// PIZERO-290: a directory drive (dir_drive.h) read by the real Disk BASIC
+// 1.1, on the CoCo 3, whose BASIC patches it. The "host directory" is in
+// memory; the sectors are made as coco_boot.cpp makes them.
+struct memfile { const char *name; const uint8_t *data; uint32_t size; };
+static struct memfile g_mem[80];
+static int g_nmem, g_builds;
+static struct dirv g_view;
+
+static void view_build(void) {
+    dirv_clear(&g_view);
+    g_builds++;
+    for (int i = 0; i < g_nmem; i++) {
+        const struct memfile *m = &g_mem[i];
+        if (dirv_add(&g_view, m->name, m->size) != DIRV_ADDED) continue;
+        struct dirv_file *f = &g_view.f[g_view.n - 1];
+        uint8_t type, ascii;
+        decb_sniff(m->data, m->size < 512 ? (int)m->size : 512, m->size >= 10 ? m->data + m->size - 5 : NULL,
+                   m->size, f->name + 8, &type, &ascii);
+        dirv_set_type(f, type, ascii);
+    }
+}
+
+static int view_read(unsigned drive, unsigned track, unsigned sector, uint8_t *out) {
+    if (drive != 0) return 1;
+    if (dirv_is_refresh(track, sector)) view_build();
+    if (track == 17) { dirv_track17(&g_view, sector, out); return 0; }
+    memset(out, 0xFF, 256);
+    uint32_t off;
+    int i = dirv_locate(&g_view, track, sector, &off);
+    if (i < 0) return 0;
+    char host[13];
+    decb_to_host(g_view.f[i].name, g_view.f[i].name + 8, host, sizeof host);
+    for (int k = 0; k < g_nmem; k++)
+        if (!strcasecmp(g_mem[k].name, host) && off < g_mem[k].size)
+            memcpy(out, g_mem[k].data + off, g_mem[k].size - off < 256 ? g_mem[k].size - off : 256);
+    return 0;
+}
+
+static void mem_add(const char *name, const void *data, uint32_t size) {
+    g_mem[g_nmem++] = { name, (const uint8_t *)data, size };
+}
+
+static void run_fields(int n) { for (int f = 0; f < n; f++) c3_run_ticks(FRAME_TICKS); }
+
+static void test_directory_drive(void) {
+    static uint8_t dos[8192];
+    const char *dir = getenv("COCO_ROM_DIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/disk11.rom", dir ? dir : "");
+    FILE *fp = fopen(path, "rb");
+    size_t n = fp ? fread(dos, 1, sizeof dos, fp) : 0;
+    if (fp) fclose(fp);
+    if (!load_rom() || n != sizeof dos) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom and disk11.rom");
+
+    // 10 PRINT"TOKENS": tokenized, as SAVE writes it: $FF, length, lines at $2601.
+    static const uint8_t bas[] = { 0xFF, 0x00, 0x10, 0x26, 0x0F, 0x00, 0x0A, 0x87, '"', 'T', 'O', 'K',
+                                   'E', 'N', 'S', '"', 0x00, 0x00, 0x00 };
+    static const char ascii_bas[] = "10 PRINT\"FROM ASCII\"\r";
+    // A LOADM file of three granules at $4000, a known byte at each end.
+    static uint8_t bin[5 + 5000 + 5];
+    bin[1] = 5000 >> 8; bin[2] = 5000 & 0xFF; bin[3] = 0x40;
+    for (int i = 0; i < 5000; i++) bin[5 + i] = (uint8_t)(i * 7 + (i >> 8));
+    bin[5] = 0x39;                                 // RTS
+    bin[5005] = 0xFF; bin[5008] = 0x40;
+    // Text whose length is a whole number of sectors: the last holds 256.
+    static char text[512];
+    for (int i = 0; i < 512; i++) text[i] = i % 32 == 31 ? '\r' : (char)('A' + i / 32);
+    static uint8_t huge[157000];
+
+    g_nmem = g_builds = 0;
+    mem_add("hello.bas", bas, sizeof bas);
+    mem_add(".gitignore", "x", 1);
+    mem_add("ascii.bas", ascii_bas, sizeof ascii_bas - 1);
+    mem_add("CHANGELOG.md", "x", 1);
+    mem_add("code.bin", bin, sizeof bin);
+    mem_add("LINES.TXT", text, sizeof text);
+    mem_add("EMPTY.TXT", "", 0);
+    mem_add("HUGE.DAT", huge, sizeof huge);
+    mem_add("LICENSE", "MIT\r", 4);
+
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    c3_set_disk(dos, view_read);
+    run_fields(240);
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("DISK EXTENDED COLOR BASIC"), "Disk BASIC did not start");
+
+    type("CLS:DIR\n");
+    run_fields(120);
+    print_screen();
+    TEST_ASSERT_TRUE(screen_has("HELLO    BAS  0 B 1"));
+    TEST_ASSERT_TRUE(screen_has("ASCII    BAS  0 A 1"));
+    TEST_ASSERT_TRUE(screen_has("CODE     BIN  2 B 3"));
+    TEST_ASSERT_TRUE(screen_has("LINES    TXT  1 A 1"));
+    TEST_ASSERT_TRUE(screen_has("EMPTY    TXT  1 A 1"));
+    TEST_ASSERT_TRUE(screen_has("LICENSE       1 A 1"));
+    TEST_ASSERT_FALSE(screen_has("HUGE"));
+    TEST_ASSERT_FALSE(screen_has("CHANGE"));
+
+    type("CLS:PRINT FREE(0)\n");
+    run_fields(60);
+    TEST_ASSERT_TRUE_MESSAGE(screen_has(" 60 "), "FREE(0)");
+
+    type("CLS:RUN\"HELLO\"\n");
+    run_fields(120);
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("TOKENS"), "tokenized RUN");
+    type("CLS:RUN\"ASCII\"\n");
+    run_fields(120);
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("FROM ASCII"), "ASCII RUN");
+
+    type("CLS:CLEAR200,&H3FFF:LOADM\"CODE\":EXEC:PRINT\"BACK\"\n");
+    run_fields(180);
+    print_screen();
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("BACK"), "LOADM and EXEC");
+    for (int i = 0; i < 5000; i++) TEST_ASSERT_EQUAL_HEX8(bin[5 + i], c3_phys(0x14000 + i));
+
+    // OPEN "I" to the end of a file that fills its last sector, and of an
+    // empty one. The view must hold while the file is open.
+    type("NEW\n10 OPEN\"I\",#1,\"LINES.TXT\"\n20 IF EOF(1) THEN 50\n30 LINEINPUT#1,A$:N=N+1:L=L+LEN(A$)\n"
+         "40 GOTO 20\n50 PRINT N;L;LEFT$(A$,3):CLOSE\n60 OPEN\"I\",#1,\"EMPTY.TXT\":PRINT\"E\"EOF(1):CLOSE\n"
+         "70 OPEN\"I\",#1,\"LICENSE.\":LINEINPUT#1,A$:PRINT A$:CLOSE\n");
+    int before = g_builds;
+    type("CLS:RUN\n");
+    run_fields(300);
+    print_screen();
+    TEST_ASSERT_TRUE_MESSAGE(screen_has(" 16  496 PPP"), "reading LINES.TXT");
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("E-1"), "EOF of an empty file");
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("MIT"), "a file with no extension");
+    printf("  %d view builds for 3 OPENs\n", g_builds - before);
+
+    // A file added on the host is there at the next DIR; a SAVE is refused.
+    mem_add("NEW.TXT", "HI\r", 3);
+    type("CLS:DIR\n");
+    run_fields(120);
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("NEW      TXT  1 A 1"), "an added file");
+    type("CLS:SAVE\"X\"\n");
+    run_fields(300);
+    print_screen();
+    TEST_ASSERT_TRUE_MESSAGE(screen_has("?WP ERROR"), "SAVE to a read-only drive");
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_row_skip);
@@ -379,5 +519,6 @@ int main(int, char **) {
     RUN_TEST(test_fast_path_remap);
     RUN_TEST(test_port_render);
     RUN_TEST(test_typing);
+    RUN_TEST(test_directory_drive);
     return UNITY_END();
 }

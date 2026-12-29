@@ -3,7 +3,9 @@
 Written 2026-11-01 (PIZERO-288) from a discussion about reaching files on a
 USB drive (FAT) from Disk BASIC: Disk BASIC thinks it is reading a floppy, but
 it is really reading a directory chosen beforehand. It is a direction, not a
-plan with dates. Nothing here is built yet. The Disk BASIC and CoCo 3 facts
+plan with dates. Built so far: the file rules (PIZERO-289, `src/decb_files.h`)
+and read-only directory drives (PIZERO-290, `src/dir_drive.h` and
+`src/coco_boot.cpp`; see *As built*). The Disk BASIC and CoCo 3 facts
 below were checked in the ROMs themselves (see *Verified in the ROMs*).
 
 ![How the three options compare, and the short-term wins](directory-drives.svg)
@@ -170,6 +172,18 @@ on the disk: one file up to 68 granules (156K), one view up to 72 entries, and
 the files open at one moment fitting in 68 granules between them. A file too
 big, or past the 72nd, is not shown, and the overlay says what was skipped
 and why. One rule: if DECB could not hold it, it is not there.
+
+**As built (PIZERO-290, read-only).** One limit is tighter than the paragraph
+above hoped: all the files *shown* share the 68 granules, not just the open
+ones. Disk BASIC reads the FAT before it searches the directory, so every
+entry's chain has to exist, in one FAT, before we know which file it wants.
+Files are taken in the card's directory order, one that does not fit is
+skipped, and later ones that do fit are still shown. Every file takes at least
+one granule, so 68 files, not 72, is the real most. An empty file is one
+sector with no bytes used, which `OPEN "I"` reads as at its end. The refresh
+lists the directory and rebuilds only if a name, size or time changed.
+`test/test_coco3_boot` runs the real Disk BASIC 1.1 on a host CoCo 3 against
+it: DIR, FREE, RUN, LOADM, OPEN and a refused SAVE.
 
 **Writes are the hard part.** DECB writes data into free granules, then the
 FAT, then a directory entry, and the emulator has to infer what was meant.

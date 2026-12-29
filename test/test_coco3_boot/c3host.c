@@ -47,6 +47,10 @@ static uint16_t fb[COCO3_FB_W * COCO3_FB_H];
 static event_ticks run_end;                // event tick at which this run stops
 static int fast;                           // PIZERO-213: the fast path is on
 static uint8_t keys[8];                    // PIZERO-214: rows held, per column
+// PIZERO-290: a disk controller, reads only: the firmware's minimal WD279x
+// (coco_machine.cpp) cut down to what Disk BASIC uses to read a disk.
+static c3_disk_fn disk_read;
+static struct { uint8_t latch, status, track, sector, data, buf[256]; int pos, len; } fdc;
 static uint8_t gime_regs[32];              // $FF90-$FF9F, $FFB0-$FFBF as last written
 
 static struct part *make(const struct partdb_entry *e, void *options) {
@@ -106,6 +110,52 @@ static void set_deadline(void) {
     coco_fastbus.deadline = fast ? dl : event_current_tick;
 }
 
+static void fdc_intrq(void) { if (fdc.latch & 0x20) MC6809_NMI_SET(cpu, 1); }
+
+static uint8_t fdc_read(uint16_t A) {
+    switch (A & 0xF) {
+    case 0x8: MC6809_NMI_SET(cpu, 0); return fdc.status;
+    case 0x9: return fdc.track;
+    case 0xA: return fdc.sector;
+    case 0xB: {
+        uint8_t v = fdc.data;
+        if (fdc.pos < fdc.len - 1) fdc.data = fdc.buf[++fdc.pos];
+        else if (fdc.len) { fdc.len = 0; fdc.status = 0; fdc_intrq(); }
+        return v;
+    }
+    default: return 0xFF;
+    }
+}
+
+static void fdc_write(uint16_t A, uint8_t D) {
+    if ((A & 0xF) < 8) { fdc.latch = D; return; }
+    if ((A & 0xF) == 0x9) fdc.track = D;
+    if ((A & 0xF) == 0xA) fdc.sector = D;
+    if ((A & 0xF) == 0xB) fdc.data = D;
+    if ((A & 0xF) != 0x8) return;
+    MC6809_NMI_SET(cpu, 0);
+    fdc.len = fdc.pos = 0;
+    unsigned top = D >> 4;
+    if (top == 0xD) { fdc.status = 0; return; }
+    if (top <= 7) {
+        if (top == 0) fdc.track = 0;
+        if (top == 1) fdc.track = fdc.data;
+        fdc.status = fdc.track ? 0 : 4;
+    } else if (top <= 9) {
+        unsigned drive = (fdc.latch & 1) ? 0 : (fdc.latch & 2) ? 1 : (fdc.latch & 4) ? 2 : 3;
+        if (disk_read(drive, fdc.track, fdc.sector, fdc.buf) == 0) {
+            fdc.len = 256;
+            fdc.data = fdc.buf[0];
+            fdc.status = 3;
+            return;
+        }
+        fdc.status = 0x10;
+    } else {
+        fdc.status = 0x40;                     // write-protected
+    }
+    fdc_intrq();
+}
+
 // The GIME's call-back for every cycle, as upstream's cpu_cycle.
 static void cpu_cycle(void *sptr, int ncycles, _Bool RnW, uint16_t A) {
     (void)sptr;
@@ -117,6 +167,10 @@ static void cpu_cycle(void *sptr, int ncycles, _Bool RnW, uint16_t A) {
         break;
     case C3_BUS_PIA1:
         if (RnW) cpu->D = mc6821_read(pia1, A); else mc6821_write(pia1, A, cpu->D);
+        break;
+    case C3_BUS_CARTIO:
+        if (!disk_read) break;
+        if (RnW) cpu->D = fdc_read(A); else fdc_write(A, cpu->D);
         break;
     default:
         break;
@@ -180,6 +234,8 @@ static void set_active_area(void *sptr, int x, int y, int w, int h) {
 
 int c3_init(const uint8_t *rom32k, int fast_path) {
     fast = fast_path;
+    disk_read = NULL;
+    memset(&fdc, 0, sizeof fdc);
     memset(&coco_fastbus, 0, sizeof coco_fastbus);
     memcpy(rom, rom32k, sizeof rom);
     memset(ram, 0, sizeof ram);
@@ -218,6 +274,13 @@ int c3_init(const uint8_t *rom32k, int fast_path) {
     map_pages();
     cpu->reset(cpu);
     return 1;
+}
+
+void c3_set_disk(const uint8_t *rom8k, c3_disk_fn fn) {
+    bus.cart = rom8k;
+    bus.cart_mask = 0x1FFF;
+    disk_read = fn;
+    map_pages();
 }
 
 void c3_run_ticks(int32_t ticks) {

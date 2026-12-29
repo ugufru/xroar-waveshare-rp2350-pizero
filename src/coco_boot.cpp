@@ -36,6 +36,7 @@ extern "C" {
 #include "rsdos_file.h"         // PIZERO-309: files inside a .DSK, host-tested
 #include "rsdos_dir.h"          // the directory track and sectors
 #include "dmk.h"                // PIZERO-320: DMK images, host-tested
+#include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
 #include "png_write.h"          // PIZERO-165, host-tested
@@ -561,6 +562,11 @@ extern "C" bool coco_boot_load_text(const char *path, char *buf, uint32_t max, u
 // disk in drive d into buf, following its granule chain through the FDC's
 // own sector read. COCO_TEXT_OK, _TOO_BIG (*len the true size), _MISSING or
 // _ERROR. Working memory on the heap: this runs from the USB key handler.
+// PIZERO-290: a directory drive's file is on the card, so it is read from
+// there. Not through the FAT sector, which would refresh the drive's view
+// while the paused program may have a file open on it. False: not one.
+static bool dirv_read_text(unsigned d, const char *name, char *buf, uint32_t max, uint32_t *len, int *rc);
+
 static int dsk_read_cb(void *ctx, unsigned t, unsigned s, uint8_t out[256]) {
     return coco_boot_disk_read_sector(*(unsigned *)ctx, t, s, out);
 }
@@ -568,6 +574,8 @@ static int dsk_read_cb(void *ctx, unsigned t, unsigned s, uint8_t out[256]) {
 extern "C" int coco_boot_dsk_read_text(unsigned d, const char *name, char *buf, uint32_t max, uint32_t *len) {
     *len = 0;
     if (d >= COCO_NDRIVE || !coco_boot_drive_path(d)) return COCO_TEXT_MISSING;
+    int drc;
+    if (dirv_read_text(d, name, buf, max, len, &drc)) return drc;
     struct { uint8_t sec[256]; uint8_t fat[256]; uint8_t entry[32]; } *w = (decltype(w))malloc(sizeof *w);
     if (!w) return COCO_TEXT_ERROR;
     int rc = COCO_TEXT_MISSING;
@@ -962,11 +970,13 @@ static bool g_dsk_open[COCO_NDRIVE];
 #define DSK_WP    0x02                    // the user's write-protect tab
 #define DSK_DIRTY 0x04                    // written since the last f_sync
 #define DSK_DMK   0x08                    // a DMK image (PIZERO-320), not a JVC .DSK
+#define DSK_DIR   0x10                    // a host directory (PIZERO-290), not an image
 static uint8_t g_dsk_flags[COCO_NDRIVE];
 #define g_dsk_rw(d)    ((g_dsk_flags[d] & DSK_RW) != 0)
 #define g_dsk_wp(d)    ((g_dsk_flags[d] & DSK_WP) != 0)
 #define g_dsk_dirty(d) ((g_dsk_flags[d] & DSK_DIRTY) != 0)
 #define g_dsk_dmk(d)   ((g_dsk_flags[d] & DSK_DMK) != 0)
+#define g_dsk_dir(d)   ((g_dsk_flags[d] & DSK_DIR) != 0)
 static char g_dsk_path[COCO_NDRIVE][96];
 
 // PIZERO-320: a DMK drive's geometry, and the sectors of the track it last
@@ -974,6 +984,143 @@ static char g_dsk_path[COCO_NDRIVE][96];
 // the head moves. Side 0 only: Disk BASIC is single-sided.
 static struct dmk_geom g_dmk_geom[COCO_NDRIVE];
 static struct dmk_map  g_dmk_map[COCO_NDRIVE];
+
+// PIZERO-290: a directory drive's made-up disk, on the heap while mounted.
+// g_dsk_file is then the host file last read from, if any (g_dirv_open is
+// its index in the view, or -1): kept open so a LOAD opens it once.
+static struct dirv *g_dirv[COCO_NDRIVE];
+static int8_t g_dirv_open[COCO_NDRIVE] = { -1, -1, -1, -1 };
+
+static void dirv_close_file(unsigned d) {
+    if (g_dirv_open[d] < 0) return;
+    f_close(&g_dsk_file[d]);
+    g_dirv_open[d] = -1;
+}
+
+// The host path of file f in drive d's directory. False if it is too long.
+static bool dirv_path(unsigned d, const struct dirv_file *f, char *out, size_t out_sz) {
+    char name[13];
+    if (!decb_to_host(f->name, f->name + 8, name, sizeof name)) return false;
+    int n = snprintf(out, out_sz, "%s/%s", g_dsk_path[d], name);
+    return n > 0 && (size_t)n < out_sz;
+}
+
+// List drive d's directory and, if it is not what the view was built from,
+// build the view again. The listing alone is read when nothing changed, so
+// the refresh before every DIR and LOAD is cheap; only a rebuild opens the
+// files, to tell their types. On an error the view stays as it was.
+// Working memory on the heap (about 1 KB), only while this runs.
+static bool dirv_refresh(unsigned d, bool force) {
+    struct ws { DIR dir; FILINFO fi; uint8_t head[512]; char path[112]; };
+    struct ws *w = (struct ws *)malloc(sizeof *w);
+    if (!w) { Serial.printf("[dir] drive %u: no memory to list it\n", d); return false; }
+    struct dirv *v = g_dirv[d];
+    dirv_close_file(d);
+    uint32_t t0 = micros(), h = DIRV_HASH_INIT;
+    FRESULT fr = f_opendir(&w->dir, g_dsk_path[d]);
+    if (fr == FR_OK) {
+        while ((fr = f_readdir(&w->dir, &w->fi)) == FR_OK && w->fi.fname[0]) {
+            if ((w->fi.fattrib & AM_DIR) || !decb_is_83(w->fi.fname)) continue;
+            h = dirv_hash(h, w->fi.fname, strlen(w->fi.fname) + 1);
+            h = dirv_hash(h, &w->fi.fsize, sizeof w->fi.fsize);
+            h = dirv_hash(h, &w->fi.fdate, sizeof w->fi.fdate);
+            h = dirv_hash(h, &w->fi.ftime, sizeof w->fi.ftime);
+        }
+        if (fr == FR_OK && (force || h != v->listing)) fr = f_rewinddir(&w->dir);
+        else if (fr == FR_OK) { f_closedir(&w->dir); free(w); watchdog_update(); return true; }
+    }
+    if (fr != FR_OK) {
+        Serial.printf("[dir] drive %u: cannot list %s: %s (%d)\n", d, g_dsk_path[d], FRESULT_str(fr), fr);
+        f_closedir(&w->dir);
+        free(w);
+        return false;
+    }
+    dirv_clear(v);
+    while ((fr = f_readdir(&w->dir, &w->fi)) == FR_OK && w->fi.fname[0]) {
+        if (w->fi.fattrib & AM_DIR) continue;
+        FSIZE_t fs = w->fi.fsize;
+        uint32_t size = fs > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)fs;
+        int rc = dirv_add(v, w->fi.fname, size);
+        if (rc == DIRV_NOT_83) continue;
+        if (rc != DIRV_ADDED) {
+            Serial.printf("[dir] drive %u: %s not shown: %s\n", d, w->fi.fname,
+                          rc == DIRV_TOO_BIG ? "over 156,672 bytes"
+                          : rc == DIRV_NO_ROOM ? "no granules left" : "past the 72nd file");
+            continue;
+        }
+        struct dirv_file *f = &v->f[v->n - 1];
+        uint8_t tail[5] = {}, type = DECB_T_DATA, ascii = DECB_BINARY;
+        UINT hn = 0, tn = 0;
+        FIL *fp = &g_dsk_file[d];
+        if (dirv_path(d, f, w->path, sizeof w->path) && f_open(fp, w->path, FA_READ) == FR_OK) {
+            bool ok = f_read(fp, w->head, sizeof w->head, &hn) == FR_OK;
+            if (ok && size >= 10)
+                ok = f_lseek(fp, size - 5) == FR_OK && f_read(fp, tail, 5, &tn) == FR_OK;
+            f_close(fp);
+            if (ok) decb_sniff(w->head, (int)hn, tn == 5 ? tail : nullptr, size, f->name + 8, &type, &ascii);
+        }
+        dirv_set_type(f, type, ascii);
+        watchdog_update();                   // up to 72 files to open
+    }
+    v->listing = fr == FR_OK ? h : 0;        // cut short: look again next time
+    f_closedir(&w->dir);
+    free(w);
+    Serial.printf("[dir] drive %u: %s, %u files, %u of 68 granules, %u not shown (%lu us)\n", d,
+                  g_dsk_path[d], v->n, v->used, v->skip_big + v->skip_room + v->skip_full,
+                  (unsigned long)(micros() - t0));
+    return fr == FR_OK;
+}
+
+static bool dirv_read_text(unsigned d, const char *name, char *buf, uint32_t max, uint32_t *len, int *rc) {
+    if (!g_dsk_dir(d)) return false;
+    const char *colon = strrchr(name, ':');
+    int nl = colon ? (int)(colon - name) : (int)strlen(name);
+    char path[112];
+    snprintf(path, sizeof path, "%s/%.*s", g_dsk_path[d], nl, name);
+    *rc = coco_boot_read_text(path, buf, max, len);
+    if (*rc == COCO_TEXT_TOO_BIG) {
+        FILINFO fi;
+        if (f_stat(path, &fi) == FR_OK) *len = (uint32_t)fi.fsize;
+    }
+    return true;
+}
+
+// A sector of a directory drive.
+static int dirv_read_sector(unsigned d, unsigned track, unsigned sector, uint8_t *out256) {
+    if (track > 34 || sector < 1 || sector > 18) {
+        Serial.printf("[dsk] reject read d=%u t=%u s=%u (range)\n", d, track, sector);
+        return 1;
+    }
+    struct dirv *v = g_dirv[d];
+    if (dirv_is_refresh(track, sector) && !dirv_refresh(d, false)) return 1;
+    if (track == RSDOS_FAT_TRACK) { dirv_track17(v, sector, out256); return 0; }
+    memset(out256, 0xFF, 256);
+    uint32_t off = 0;
+    int i = dirv_locate(v, track, sector, &off);
+    if (i < 0) return 0;                     // a free granule: a blank sector
+    FIL *f = &g_dsk_file[d];
+    FRESULT fr = FR_OK;
+    if (g_dirv_open[d] != i) {
+        char path[112];
+        dirv_close_file(d);
+        if (!dirv_path(d, &v->f[i], path, sizeof path)) return 1;
+        fr = f_open(f, path, FA_READ);
+        if (fr != FR_OK) {
+            Serial.printf("[dir] open %s failed: %s (%d)\n", path, FRESULT_str(fr), fr);
+            return 1;
+        }
+        g_dirv_open[d] = (int8_t)i;
+    }
+    if (off >= dirv_size(&v->f[i])) return 0;   // past the end of the file, in its last granule
+    UINT br = 0;
+    fr = f_lseek(f, (FSIZE_t)off);
+    if (fr == FR_OK) fr = f_read(f, out256, 256, &br);
+    if (fr != FR_OK) {
+        Serial.printf("[dir] read d=%u t=%u s=%u failed: %d\n", d, track, sector, fr);
+        return 1;
+    }
+    return 0;
+}
 
 static unsigned dmk_fat_read(void *ctx, uint32_t off, uint8_t *buf, unsigned n) {
     FIL *f = (FIL *)ctx;
@@ -1044,7 +1191,12 @@ static void dsk_sync(unsigned d) {
 }
 
 extern "C" void coco_boot_flush_drives(void) {
-    for (unsigned d = 0; d < COCO_NDRIVE; d++) dsk_sync(d);
+    for (unsigned d = 0; d < COCO_NDRIVE; d++) {
+        dsk_sync(d);
+        // PIZERO-290: FatFs will not let an open file be saved over or
+        // renamed, so a directory drive keeps none open past its motor.
+        dirv_close_file(d);
+    }
 }
 
 // Once a frame from the main loop: a drive left dirty for 1.5 s syncs even
@@ -1058,7 +1210,11 @@ extern "C" void coco_boot_disk_tick(void) {
 static void eject_quiet(unsigned drive) {
     if (g_dsk_open[drive]) {
         dsk_sync(drive);
-        f_close(&g_dsk_file[drive]);
+        if (g_dsk_dir(drive)) {                  // PIZERO-290
+            dirv_close_file(drive);
+            free(g_dirv[drive]);
+            g_dirv[drive] = nullptr;
+        } else f_close(&g_dsk_file[drive]);
         Serial.printf("[dsk] drive %u ejected %s\n", drive, g_dsk_path[drive]);
     }
     g_dsk_open[drive] = false;
@@ -1072,6 +1228,38 @@ extern "C" void coco_boot_eject_drive(unsigned drive) {
     drives_save();
 }
 
+// PIZERO-290: a directory in a drive, read-only (PIZERO-292 is writing).
+// The drive is already empty. A trailing slash in drives.txt is dropped.
+static bool mount_dir(unsigned drive, const char *path) {
+    g_dirv[drive] = (struct dirv *)malloc(sizeof(struct dirv));
+    if (!g_dirv[drive]) {
+        Serial.printf("[dir] drive %u: no memory for %s\n", drive, path);
+        return false;
+    }
+    dirv_clear(g_dirv[drive]);
+    strcpy(g_dsk_path[drive], path);         // the caller checked the length
+    size_t l = strlen(g_dsk_path[drive]);
+    while (l > 1 && g_dsk_path[drive][l - 1] == '/' && g_dsk_path[drive][l - 2] != ':')
+        g_dsk_path[drive][--l] = '\0';
+    if (!dirv_refresh(drive, true)) {
+        free(g_dirv[drive]);
+        g_dirv[drive] = nullptr;
+        g_dsk_path[drive][0] = '\0';
+        return false;
+    }
+    g_dsk_open[drive] = true;
+    g_dsk_flags[drive] = DSK_DIR;            // not DSK_RW: write-protected
+    Serial.printf("[dsk] drive %u mounted %s (a directory, read-only)\n", drive, g_dsk_path[drive]);
+    return true;
+}
+
+static bool path_is_dir(const char *path) {
+    DIR dir;
+    if (f_opendir(&dir, path) != FR_OK) return false;
+    f_closedir(&dir);
+    return true;
+}
+
 extern "C" bool coco_boot_mount_drive(unsigned drive, const char *path) {
     if (drive >= COCO_NDRIVE || !path) return false;
     eject_quiet(drive);
@@ -1081,6 +1269,11 @@ extern "C" bool coco_boot_mount_drive(unsigned drive, const char *path) {
     FRESULT fr = f_open(&g_dsk_file[drive], path, FA_READ | FA_WRITE);
     bool rw = (fr == FR_OK);
     if (!rw) fr = f_open(&g_dsk_file[drive], path, FA_READ);
+    if (fr != FR_OK && path_is_dir(path)) {   // PIZERO-290: f_open refuses a directory
+        bool ok = mount_dir(drive, path);
+        drives_save();
+        return ok;
+    }
     if (fr != FR_OK) {
         Serial.printf("[dsk] drive %u open %s failed: %s (%d)\n",
                       drive, path, FRESULT_str(fr), fr);
@@ -1370,6 +1563,7 @@ extern "C" int coco_boot_disk_write_sector(unsigned drive, unsigned track,
 extern "C" int coco_boot_disk_read_sector(unsigned drive, unsigned track,
                                           unsigned sector, uint8_t *out256) {
     int rc;
+    if (drive < COCO_NDRIVE && g_dsk_dir(drive)) return dirv_read_sector(drive, track, sector, out256);
     int32_t off = dsk_offset("read", drive, track, sector, &rc);
     if (off < 0) return rc;
     FIL *f = &g_dsk_file[drive];

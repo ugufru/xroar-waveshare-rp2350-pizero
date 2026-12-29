@@ -25,6 +25,11 @@ void c3_key(int col, int row, int down);
 uint8_t c3_gime_reg(int r);               // $FF90+r (0-15), palette $FFB0+r-16 (16-31), as last written
 void c3_set_port_render(int on);          // PIZERO-218: the GIME's 320-pixel lines
                                           // (1: reading RAM directly, 2: through fetch_vram)
+// PIZERO-290: Disk BASIC in the cartridge slot (8 KB, kept by the caller) and
+// a read-only disk controller whose sectors come from fn (0 for success).
+// Call after c3_init and before running.
+typedef int (*c3_disk_fn)(unsigned drive, unsigned track, unsigned sector, uint8_t *out256);
+void c3_set_disk(const uint8_t *rom8k, c3_disk_fn fn);
 #ifdef __cplusplus
 }
 #endif
