@@ -296,7 +296,7 @@ files), with `309`, `310`, `312`, `313` beside them.
    on the board; `PIZERO-347` has the CoCo 2 check and a stack-depth question.
 3. `PIZERO-292`: writable directory drives.
 4. `PIZERO-293`: F12 is the four drives, with a card browser to fill them and
-   Ctrl-Esc to reboot. Built 2026-12-29, hardware check owed. Then
+   Ctrl-Esc to reboot. Done 2026-12-29. Then
    `PIZERO-297` (unpack and pack a `.DSK`).
 6. Low priority, any order: `PIZERO-299` (boot flag), `300` (DIR listing),
    `303` (delete, copy, info), `304` (`.DSK` check), `301` (hex editor),
