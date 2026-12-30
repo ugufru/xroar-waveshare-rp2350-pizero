@@ -290,6 +290,18 @@ Done 2026-11-01: `PIZERO-294` (parsers read CR, LF and CRLF), `289` (Disk
 BASIC file rules), `295` (editor line endings), `296` (FILES lists text
 files), with `309`, `310`, `312`, `313` beside them.
 
+Direction since 2026-12-29: writes go through `PIZERO-349`, where the emulator
+steps in for Disk BASIC's own file routines, ROMs unchanged. `PIZERO-348` mapped
+them (`docs/decb-file-routines.md`). If 349 works it replaces most of 291 and 292.
+Then a ticket per command: `350` LOAD, RUN, MERGE; `351` LOADM; `352` SAVE; `353`
+SAVEM; `354` sequential files; `355` record files; `356` KILL; `357` RENAME; `358`
+COPY; `359` DIR, reworked; `360` FREE; `361` the sector commands. Beyond Disk BASIC:
+`362` our own commands, `364` long names and paths, `365` CD,
+`366` MKDIR and RMDIR, `367` MOUNT, `369` RUNM. At the prompt, without the traps:
+`370` Tab completes file names, `371` brings back the last line. What other CoCo disk systems did
+(ADOS, HDB-DOS, SDC-DOS, DriveWire and more) is in
+[`disk-systems.md`](disk-systems.md), `PIZERO-368`.
+
 1. `PIZERO-291`: trace Disk BASIC's write order on hardware, the spec for
    writes.
 2. `PIZERO-290`: read-only directory drives on the SD card. Done 2026-12-29,

@@ -30,6 +30,14 @@ void c3_set_port_render(int on);          // PIZERO-218: the GIME's 320-pixel li
 // Call after c3_init and before running.
 typedef int (*c3_disk_fn)(unsigned drive, unsigned track, unsigned sector, uint8_t *out256);
 void c3_set_disk(const uint8_t *rom8k, c3_disk_fn fn);
+// PIZERO-348: sector writes too (NULL, the default: write-protected), and a
+// call before every instruction, with the registers it is about to run with.
+typedef int (*c3_disk_write_fn)(unsigned drive, unsigned track, unsigned sector, const uint8_t *in256);
+void c3_set_disk_write(c3_disk_write_fn fn);
+struct c3_regs { uint16_t pc, s, u, x, y; uint8_t a, b, cc, dp; };
+void c3_regs(struct c3_regs *r);
+void c3_set_regs(const struct c3_regs *r);   // from the trace call: PIZERO-362
+void c3_set_trace(void (*fn)(void));
 #ifdef __cplusplus
 }
 #endif

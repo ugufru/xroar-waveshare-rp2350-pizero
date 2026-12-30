@@ -50,7 +50,9 @@ static uint8_t keys[8];                    // PIZERO-214: rows held, per column
 // PIZERO-290: a disk controller, reads only: the firmware's minimal WD279x
 // (coco_machine.cpp) cut down to what Disk BASIC uses to read a disk.
 static c3_disk_fn disk_read;
-static struct { uint8_t latch, status, track, sector, data, buf[256]; int pos, len; } fdc;
+static c3_disk_write_fn disk_write;        // PIZERO-348
+static void (*trace_fn)(void);
+static struct { uint8_t latch, status, track, sector, data, buf[256]; int pos, len, wr; } fdc;
 static uint8_t gime_regs[32];              // $FF90-$FF9F, $FFB0-$FFBF as last written
 
 static struct part *make(const struct partdb_entry *e, void *options) {
@@ -110,6 +112,9 @@ static void set_deadline(void) {
     coco_fastbus.deadline = fast ? dl : event_current_tick;
 }
 
+static unsigned fdc_drive(void) {
+    return (fdc.latch & 1) ? 0 : (fdc.latch & 2) ? 1 : (fdc.latch & 4) ? 2 : 3;
+}
 static void fdc_intrq(void) { if (fdc.latch & 0x20) MC6809_NMI_SET(cpu, 1); }
 
 static uint8_t fdc_read(uint16_t A) {
@@ -131,10 +136,19 @@ static void fdc_write(uint16_t A, uint8_t D) {
     if ((A & 0xF) < 8) { fdc.latch = D; return; }
     if ((A & 0xF) == 0x9) fdc.track = D;
     if ((A & 0xF) == 0xA) fdc.sector = D;
-    if ((A & 0xF) == 0xB) fdc.data = D;
+    if ((A & 0xF) == 0xB) {
+        fdc.data = D;
+        if (fdc.wr) {
+            fdc.buf[fdc.pos++] = D;
+            if (fdc.pos < 256) return;
+            fdc.wr = 0;
+            fdc.status = disk_write(fdc_drive(), fdc.track, fdc.sector, fdc.buf) ? 0x20 : 0;
+            fdc_intrq();
+        }
+    }
     if ((A & 0xF) != 0x8) return;
     MC6809_NMI_SET(cpu, 0);
-    fdc.len = fdc.pos = 0;
+    fdc.len = fdc.pos = fdc.wr = 0;
     unsigned top = D >> 4;
     if (top == 0xD) { fdc.status = 0; return; }
     if (top <= 7) {
@@ -142,14 +156,17 @@ static void fdc_write(uint16_t A, uint8_t D) {
         if (top == 1) fdc.track = fdc.data;
         fdc.status = fdc.track ? 0 : 4;
     } else if (top <= 9) {
-        unsigned drive = (fdc.latch & 1) ? 0 : (fdc.latch & 2) ? 1 : (fdc.latch & 4) ? 2 : 3;
-        if (disk_read(drive, fdc.track, fdc.sector, fdc.buf) == 0) {
+        if (disk_read(fdc_drive(), fdc.track, fdc.sector, fdc.buf) == 0) {
             fdc.len = 256;
             fdc.data = fdc.buf[0];
             fdc.status = 3;
             return;
         }
         fdc.status = 0x10;
+    } else if (top <= 0xB && disk_write) {
+        fdc.wr = 1;
+        fdc.status = 3;
+        return;
     } else {
         fdc.status = 0x40;                     // write-protected
     }
@@ -235,6 +252,8 @@ static void set_active_area(void *sptr, int x, int y, int w, int h) {
 int c3_init(const uint8_t *rom32k, int fast_path) {
     fast = fast_path;
     disk_read = NULL;
+    disk_write = NULL;
+    trace_fn = NULL;
     memset(&fdc, 0, sizeof fdc);
     memset(&coco_fastbus, 0, sizeof coco_fastbus);
     memcpy(rom, rom32k, sizeof rom);
@@ -274,6 +293,22 @@ int c3_init(const uint8_t *rom32k, int fast_path) {
     map_pages();
     cpu->reset(cpu);
     return 1;
+}
+
+static void trace_call(void *sptr) { (void)sptr; trace_fn(); }
+void c3_set_disk_write(c3_disk_write_fn fn) { disk_write = fn; }
+void c3_set_trace(void (*fn)(void)) {
+    trace_fn = fn;
+    if (fn) cpu->debug_cpu.instruction_hook = DELEGATE_AS0(void, trace_call, NULL);
+    else cpu->debug_cpu.instruction_hook.func = NULL;
+}
+void c3_set_regs(const struct c3_regs *r) {
+    cpu->reg_pc = r->pc; cpu->reg_s = r->s; cpu->reg_u = r->u; cpu->reg_x = r->x; cpu->reg_y = r->y;
+    cpu->reg_d = (uint16_t)(r->a << 8 | r->b); cpu->reg_cc = r->cc; cpu->reg_dp = r->dp;
+}
+void c3_regs(struct c3_regs *r) {
+    r->pc = cpu->reg_pc; r->s = cpu->reg_s; r->u = cpu->reg_u; r->x = cpu->reg_x; r->y = cpu->reg_y;
+    r->a = (uint8_t)(cpu->reg_d >> 8); r->b = (uint8_t)cpu->reg_d; r->cc = cpu->reg_cc; r->dp = cpu->reg_dp;
 }
 
 void c3_set_disk(const uint8_t *rom8k, c3_disk_fn fn) {

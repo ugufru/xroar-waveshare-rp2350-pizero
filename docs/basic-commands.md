@@ -1,0 +1,96 @@
+# Intercepting BASIC commands
+
+How to take over one of BASIC's commands, or add one, from the emulator, without
+changing a ROM. A working reference: add what you learn, and say how you know.
+
+**Status, 2026-12-29:** proven on the host only, on a CoCo 3 with the real
+`coco3.rom` and `disk11.rom`: `test_basic_commands` in `test/test_coco3_boot`
+(PIZERO-362). The firmware has none of it yet. Marks below: **[T]** a test
+checks it, **[R]** read in the ROM, **[?]** not tried.
+
+## The method
+
+Every BASIC statement passes through one address, **`$ADC6`**: at the prompt, in
+a program, after a colon, after THEN and ELSE **[T]**. Stop the CPU there and:
+
+1. Read the text pointer at `$A6`. It points at the statement as BASIC stored it.
+2. Compare it with our list of words. No match: do nothing, the ROM carries on.
+3. Match: move `$A6` past the word, do the work in C.
+4. Return as the ROM would: pull the return address off S into PC, with `$A6` at
+   the end of the statement (a 0 byte or a colon). Anything else there gives
+   `?SN ERROR` **[T]**, which is what a mistyped command should do.
+
+That is all. No command tables, no RAM used, no new tokens.
+
+One address does for both machines: BASIC 1.2 and the CoCo 3 have the same bytes
+from `$A1CB` to `$BFF1` **[R]**. The CoCo 2 has not been run **[?]**.
+
+## What to match
+
+- **Our own words are stored as plain letters**: `MKDIR"N"` is the bytes
+  `MKDIR"N"`, even though DIR is a BASIC word **[T]**. They LIST correctly, and
+  a saved program holds nothing odd.
+- **BASIC's words are one byte, a token**: DIR is `$CE`. Match that to take over
+  the original **[T]**. Disk BASIC's are `$CE` (DIR) to `$E1`, in the order of
+  its list at `$C192`: DIR, DRIVE, FIELD, FILES, KILL, LOAD, LSET, MERGE, RENAME,
+  RSET, SAVE, WRITE, VERIFY, UNLOAD, DSKINI, BACKUP, COPY, DSKI$, DSKO$, DOS.
+  What other disk systems added is in [`disk-systems.md`](disk-systems.md).
+- **Tell a command from a variable.** `CD=5` and `CD$="V"` are ordinary BASIC and
+  must keep working **[T]**. Take a word of ours only if what follows is a quote,
+  the end of the statement, or a space that is not followed by `=` or `(`.
+- **Spaces are kept** in the text, so skip them after the word.
+
+## Using the ROM from inside a command
+
+To run a ROM routine: push `$ADC5` as its return address, set PC, and let the CPU
+go. `$ADC5` is the second byte of an instruction, so it is never run otherwise:
+when PC gets there, our routine has returned, and we go on with the next step.
+A command is therefore a small list of steps, not one C function **[T]**.
+
+| Routine | Does |
+| --- | --- |
+| `$8748` | evaluates a string (`"X"`, `A$+"Y"`): X = address, B = length **[T]** |
+| `$B70B` | evaluates a number 0 to 255 into B **[T]** |
+| `$B26D` | steps over a comma, or `?SN ERROR` **[T]** |
+| `$A282` | prints A on the current device; 13 ends a line **[T]** |
+| `$AC46` | raises an error, B = its number * 2: `$02` SN, `$34` NE **[T]** |
+
+Print through `$A282`, not into screen memory, or the CoCo 3's 40 and 80 columns
+and printer output go wrong **[R]**.
+
+## Caveats
+
+- **A ROM routine may never come back.** `CD 5` raises `?TM ERROR` inside the
+  ROM. Forget any unfinished command whenever a new statement starts **[T]**.
+- **Copy the string at once.** It can move when BASIC tidies its memory **[R]**.
+- **Do not take an early return for the end of a line**: only `$A6` says where
+  the statement ends.
+- **BASIC's words cannot begin a variable name.** `DIRX=3` is an error, on a real
+  CoCo too, but `XDIR=3` is fine **[T]**: only the start of a name is checked.
+  This is why our words must not go into BASIC's own tables: CD would then break
+  every variable starting with CD.
+- **Other machines.** A program using our words gives `?SN ERROR` on a real CoCo
+  **[T]**.
+- **Only with BASIC there.** A game may have its own code at `$ADC6`. Check the
+  ROM's bytes (`27 78 4D` at `$ADC6`) and, on the CoCo 3, that BASIC is mapped
+  in **[?]**.
+- **Time.** The CoCo stands still while C code runs; the audio ring holds about
+  90 ms. Split long work into steps **[?]**.
+- **Functions are not statements.** `X=FREE(0)` does not pass `$ADC6` with FREE
+  at the front. Functions go through `$B2C9` instead **[R]**, not tried **[?]**.
+- **Lower case** letters are not matched **[?]**.
+
+## Cost on the board: open
+
+The host stops before every instruction, which the board cannot afford. `$ADC6`
+is in the BASIC ROM's page, which must stay fast, so the idea in PIZERO-349 for
+Disk BASIC's page (leave it off the fast path) does not suit it. Candidates: one
+compare of PC per instruction, or a check only where the CPU runs a JSR or JMP
+(the three ways in are JSR `$C908` and `$82FF`, BSR `$ADC2` and JMP `$AF3F`
+**[R]**). Measure before choosing.
+
+## Command or routine?
+
+Trap the **command** here when the whole thing is ours: DIR, CD, MKDIR, MOUNT.
+Trap the **routines underneath** when BASIC still does most of the work: LOAD,
+SAVE, OPEN and PRINT# share four of them, in `docs/decb-file-routines.md`.

@@ -511,6 +511,296 @@ static void test_directory_drive(void) {
     TEST_ASSERT_TRUE_MESSAGE(screen_has("?WP ERROR"), "SAVE to a read-only drive");
 }
 
+// PIZERO-348: run Disk BASIC's file commands on a writable disk in memory,
+// recording which of its routines each goes through and every sector it reads
+// and writes. DECB_MAP=<file> writes the record (docs/decb-file-routines.md is
+// the reading of it); without it this only checks that the commands work.
+static uint8_t g_img[35 * 18 * 256];
+static FILE *g_map;
+struct frame { uint16_t ret, s; };
+static struct frame g_fr[64];
+static int g_nfr;
+static uint16_t g_ppc;
+static struct { uint16_t at, from; unsigned n, depth; } g_seen[400];
+static int g_nseen;
+static bool g_tracing;
+
+static uint8_t lmem(uint16_t a) { return c3_phys(0x10000u + a); }
+static bool in_decb(uint16_t a) { return a >= 0xC000 && a < 0xE000; }
+
+static void route_note(uint16_t at, uint16_t from, const struct c3_regs *r) {
+    for (int i = 0; i < g_nseen; i++)
+        if (g_seen[i].at == at && g_seen[i].from == from) { g_seen[i].n++; return; }
+    if (g_nseen >= 400) return;
+    g_seen[g_nseen].at = at; g_seen[g_nseen].from = from; g_seen[g_nseen].n = 1;
+    g_seen[g_nseen++].depth = (unsigned)g_nfr;
+    if (g_map) fprintf(g_map, "%*s%04X from %04X  A=%02X B=%02X X=%04X U=%04X devnum=%02X\n", 2 + g_nfr * 2, "",
+                       at, from, r->a, r->b, r->x, r->u, lmem(0x6F));
+}
+
+static void route_trace(void) {
+    struct c3_regs r;
+    c3_regs(&r);
+    uint16_t prev = g_ppc;
+    g_ppc = r.pc;
+    bool popped = false;
+    while (g_nfr && r.s > g_fr[g_nfr - 1].s) { g_nfr--; popped = true; }
+    if (!g_tracing) return;
+    uint16_t top = (uint16_t)(lmem(r.s) << 8 | lmem(r.s + 1));
+    bool call = !popped && top > prev && top <= prev + 4 && (!g_nfr || g_fr[g_nfr - 1].s != r.s);
+    bool entry = in_decb(r.pc) && !in_decb(prev) && !popped;
+    bool hook = r.pc >= 0x015E && r.pc < 0x01A9;
+    if ((call && in_decb(r.pc)) || entry || (call && hook)) route_note(r.pc, prev, &r);
+    if (call && g_nfr < 64) { g_fr[g_nfr].ret = top; g_fr[g_nfr++].s = r.s; }
+}
+
+static void sector_note(const char *op, unsigned d, unsigned t, unsigned s, const uint8_t *p) {
+    if (g_map && g_tracing)
+        fprintf(g_map, "%*s%s d%u t%02u s%02u  %02X %02X %02X %02X\n", 2 + g_nfr * 2, "", op, d, t, s, p[0], p[1], p[2], p[3]);
+}
+static int img_read(unsigned d, unsigned t, unsigned s, uint8_t *out) {
+    if (d || t > 34 || s < 1 || s > 18) return 1;
+    memcpy(out, g_img + (t * 18 + s - 1) * 256, 256);
+    sector_note("READ ", d, t, s, out);
+    return 0;
+}
+static int img_write(unsigned d, unsigned t, unsigned s, const uint8_t *in) {
+    if (d || t > 34 || s < 1 || s > 18) return 1;
+    memcpy(g_img + (t * 18 + s - 1) * 256, in, 256);
+    sector_note("WRITE", d, t, s, in);
+    return 0;
+}
+
+static void route_cmd(const char *cmd, const char *want) {
+    type("CLS\n");
+    if (g_map) fprintf(g_map, "\n### %s\n", cmd);
+    g_nseen = g_nfr = 0;
+    g_tracing = true;
+    type(cmd);
+    type("\n");
+    run_fields(150);
+    g_tracing = false;
+    if (g_map) {
+        fprintf(g_map, "  counts:");
+        for (int i = 0; i < g_nseen; i++) if (g_seen[i].n > 1) fprintf(g_map, " %04X<%04X:%u", g_seen[i].at, g_seen[i].from, g_seen[i].n);
+        fprintf(g_map, "\n");
+        char row[33];
+        for (int r = 0; r < 16; r++) {
+            screen_row(r, row);
+            int e = 31; while (e >= 0 && row[e] == ' ') e--;
+            row[e + 1] = 0;
+            if (row[0]) fprintf(g_map, "  | %s\n", row);
+        }
+    }
+    bool bad = screen_has("ERROR") || (want && !screen_has(want));
+    if (bad) { printf("  %s\n", cmd); print_screen(); }
+    TEST_ASSERT_FALSE_MESSAGE(bad, cmd);
+}
+
+static void test_decb_routes(void) {
+    static uint8_t dos[8192];
+    const char *dir = getenv("COCO_ROM_DIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/disk11.rom", dir ? dir : "");
+    FILE *fp = fopen(path, "rb");
+    size_t n = fp ? fread(dos, 1, sizeof dos, fp) : 0;
+    if (fp) fclose(fp);
+    if (!load_rom() || n != sizeof dos) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom and disk11.rom");
+    const char *mp = getenv("DECB_MAP");
+    g_map = mp && mp[0] ? fopen(mp, "w") : NULL;
+    memset(g_img, 0xFF, sizeof g_img);                    // as DSKINI leaves it
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    c3_set_disk(dos, img_read);
+    c3_set_disk_write(img_write);
+    run_fields(240);
+    c3_set_trace(route_trace);
+    route_cmd("X=1", NULL);                               // the prompt's own noise
+    type("10 PRINT\"HI\"+\"YA\"\n");
+    route_cmd("SAVE\"A\"", NULL);
+    route_cmd("SAVE\"A\"", NULL);                         // over itself
+    route_cmd("SAVE\"B\",A", NULL);
+    route_cmd("LOAD\"A\"", NULL);
+    route_cmd("LOAD\"B\"", NULL);
+    route_cmd("RUN\"A\"", "HIYA");
+    route_cmd("MERGE\"B\"", NULL);
+    route_cmd("SAVEM\"M\",&H3000,&H3BFF,&H3000", NULL);
+    route_cmd("LOADM\"M\"", NULL);
+    route_cmd("DIR", "M        BIN");
+    route_cmd("PRINT FREE(0)", NULL);
+    route_cmd("OPEN\"O\",#1,\"T\":PRINT#1,\"ONE,TWO\":CLOSE#1", NULL);
+    type("NEW\n10 OPEN\"I\",#1,\"T\":INPUT#1,A$,B$:PRINT B$;EOF(1);LOF(1):CLOSE\n");
+    route_cmd("RUN", "TWO-1");
+    type("NEW\n10 OPEN\"I\",#1,\"T\":LINEINPUT#1,A$:PRINT A$:CLOSE\n");
+    route_cmd("RUN", "ONE,TWO");
+    type("NEW\n10 OPEN\"D\",#1,\"R\",32:FIELD#1,32 AS A$\n20 LSET A$=\"REC\":PUT#1,3:GET#1,3\n30 PRINT LEFT$(A$,3);LOF(1):CLOSE\n");
+    route_cmd("RUN", "REC 3");
+    route_cmd("COPY\"T.DAT\"TO\"U.DAT\"", NULL);
+    route_cmd("RENAME\"U.DAT\"TO\"V.DAT\"", NULL);
+    route_cmd("KILL\"V.DAT\"", NULL);
+    c3_set_trace(NULL);
+    if (g_map) {                                          // what the CoCo 3 patches in its RAM copy
+        fprintf(g_map, "\n### command tables, 10 bytes each: BASIC, Extended, Disk, the user's\n");
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 10; j++) fprintf(g_map, " %02X", lmem((uint16_t)(0x120 + i * 10 + j)));
+            fprintf(g_map, "\n");
+        }
+        fprintf(g_map, "\n### patched\n");
+        for (int i = 0; i < 8192; i++)
+            if (lmem((uint16_t)(0xC000 + i)) != dos[i]) fprintf(g_map, "  %04X %02X>%02X\n", 0xC000 + i, dos[i], lmem((uint16_t)(0xC000 + i)));
+    }
+    if (g_map) { fclose(g_map); g_map = NULL; }
+}
+
+// PIZERO-362: commands of our own, and one of BASIC's taken over, with the ROMs
+// unchanged. The reference is docs/basic-commands.md; this is its proof.
+#define BC_STATEMENT 0xADC6   // every statement: A = its first character, $A6 points at it
+#define BC_RETURN    0xADC5   // an operand byte, never run: where a ROM call of ours returns to
+#define BC_ERROR     0xAC46   // B = error number * 2
+#define BC_STRING    0x8748   // evaluate a string: X = address, B = length
+#define BC_BYTE      0xB70B   // evaluate 0-255 into B
+#define BC_COMMA     0xB26D   // step over a comma, or ?SN ERROR
+#define BC_PUTCHAR   0xA282   // print A
+
+struct bc_word { const char *text; int id; };             // as BASIC stores it: \xCE is DIR
+enum { BC_CD = 1, BC_MKDIR, BC_MOUNT, BC_DIR };
+static const struct bc_word k_bc[] = { { "CD", BC_CD }, { "MKDIR", BC_MKDIR }, { "MOUNT", BC_MOUNT }, { "\xCE", BC_DIR } };
+static struct { int id, step, num; char arg[64], out[80]; int outpos; } g_bc;
+static bool g_bc_dir;                                      // take DIR over, or leave it to the ROM
+static char g_bc_log[512];
+
+static void lpoke(uint16_t a, uint8_t v) { c3_poke(0x10000u + a, v); }
+static uint16_t lword(uint16_t a) { return (uint16_t)(lmem(a) << 8 | lmem((uint16_t)(a + 1))); }
+
+static void bc_call(struct c3_regs *r, uint16_t rom) {     // JSR rom, returning to BC_RETURN
+    r->s -= 2;
+    lpoke(r->s, BC_RETURN >> 8); lpoke((uint16_t)(r->s + 1), BC_RETURN & 0xFF);
+    r->pc = rom;
+}
+static void bc_rts(struct c3_regs *r) { r->pc = lword(r->s); r->s += 2; }
+
+// The command at the text pointer, and where its arguments start; 0 for none.
+static int bc_match(uint16_t at, uint16_t *args) {
+    for (const struct bc_word &w : k_bc) {
+        uint16_t p = at;
+        const char *t = w.text;
+        while (*t && lmem(p) == (uint8_t)*t) { t++; p++; }
+        if (*t) continue;
+        uint8_t c = lmem(p);
+        bool space = c == ' ';
+        while (lmem(p) == ' ') p++;
+        c = lmem(p);
+        bool token = (uint8_t)w.text[strlen(w.text) - 1] >= 0x80;
+        if (!token && c && c != ':' && c != '"' && !space) continue;     // CDX=5, CD=5, CD$, CD(1)
+        if (!token && (c == '=' || c == '(')) continue;                  // CD =5
+        *args = p;
+        return w.id;
+    }
+    return 0;
+}
+
+static void bc_step(struct c3_regs *r) {
+    bool some = lmem(lword(0xA6)) && lmem(lword(0xA6)) != ':';
+    for (;;) switch (g_bc.step++) {
+    case 0:
+        if (g_bc.id == BC_MOUNT) { bc_call(r, BC_BYTE); return; }
+        g_bc.step = 2;
+        break;
+    case 1: g_bc.num = r->b; bc_call(r, BC_COMMA); return;
+    case 2:
+        if (!some) { g_bc.step = 4; break; }
+        bc_call(r, BC_STRING);
+        return;
+    case 3:
+        for (int i = 0; i < r->b && i < 63; i++) { g_bc.arg[i] = (char)lmem((uint16_t)(r->x + i)); g_bc.arg[i + 1] = 0; }
+        break;
+    case 4: {
+        size_t n = strlen(g_bc_log);
+        snprintf(g_bc_log + n, sizeof g_bc_log - n, "%d,%d,%s;", g_bc.id, g_bc.num, g_bc.arg);
+        if (!strcmp(g_bc.arg, "NONE")) { r->b = 0x34; r->pc = BC_ERROR; g_bc.id = 0; return; }
+        snprintf(g_bc.out, sizeof g_bc.out, "<%d %s>\r", g_bc.id, g_bc.arg);
+        break;
+    }
+    default:
+        if (g_bc.out[g_bc.outpos]) { r->a = (uint8_t)g_bc.out[g_bc.outpos++]; bc_call(r, BC_PUTCHAR); return; }
+        g_bc.id = 0;
+        bc_rts(r);
+        return;
+    }
+}
+
+static void bc_trace(void) {
+    uint16_t pc = c3_pc();
+    if (pc != BC_STATEMENT && pc != BC_RETURN) return;
+    struct c3_regs r;
+    c3_regs(&r);
+    if (pc == BC_STATEMENT) {
+        uint16_t args, at = lword(0xA6);
+        int id = bc_match(at, &args);
+        if (!id || (id == BC_DIR && !g_bc_dir)) return;
+        memset(&g_bc, 0, sizeof g_bc);                     // drops one an error cut short
+        g_bc.id = id;
+        lpoke(0xA6, (uint8_t)(args >> 8)); lpoke(0xA7, (uint8_t)args);
+    } else if (!g_bc.id) return;
+    bc_step(&r);
+    c3_set_regs(&r);
+}
+
+static void bc_check(const char *cmd, const char *log, const char *shown) {
+    type("CLS\n");
+    g_bc_log[0] = 0;
+    type(cmd);
+    type("\n");
+    run_fields(60);
+    if (strcmp(log, g_bc_log) || !screen_has(shown)) { printf("  %s\n  log %s\n", cmd, g_bc_log); print_screen(); }
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(log, g_bc_log, cmd);
+    TEST_ASSERT_TRUE_MESSAGE(screen_has(shown), cmd);
+}
+
+static void test_basic_commands(void) {
+    static uint8_t dos[8192];
+    const char *dir = getenv("COCO_ROM_DIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/disk11.rom", dir ? dir : "");
+    FILE *fp = fopen(path, "rb");
+    size_t n = fp ? fread(dos, 1, sizeof dos, fp) : 0;
+    if (fp) fclose(fp);
+    if (!load_rom() || n != sizeof dos) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom and disk11.rom");
+    memset(g_img, 0xFF, sizeof g_img);
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    c3_set_disk(dos, img_read);
+    run_fields(240);
+    c3_set_trace(bc_trace);
+    g_bc_dir = true;
+    bc_check("CD\"GAMES\"", "1,0,GAMES;", "<1 GAMES>");
+    bc_check("CD", "1,0,;", "<1 >");
+    bc_check("CD=5:PRINT CD*2", "", " 10");               // a variable still
+    bc_check("CD$=\"V\":PRINT CD$+\"W\"", "", "VW");
+    bc_check("A$=\"X\":CD A$+\"Y\":CD\"Z\"", "1,0,XY;1,0,Z;", "<1 Z>");
+    bc_check("IF 1=1 THEN CD\"T\" ELSE CD\"E\"", "1,0,T;", "<1 T>");
+    bc_check("IF 1=2 THEN CD\"T\" ELSE CD\"E\"", "1,0,E;", "<1 E>");
+    bc_check("MOUNT 1+1,\"B\"", "3,2,B;", "<3 B>");
+    bc_check("CD\"NONE\"", "1,0,NONE;", "?NE ERROR");
+    bc_check("CD 5", "", "?TM ERROR");                    // the ROM's own, part way through ours
+    bc_check("PRINT 6*7", "", " 42");
+    bc_check("CD\"A\"X", "1,0,A;", "?SN ERROR");
+    bc_check("DIR", "4,0,;", "<4 >");
+    type("NEW\n10 CD\"P\":MKDIR\"N\"\n20 PRINT\"DONE\"\n");
+    bc_check("RUN", "1,0,P;2,0,N;", "DONE");
+    bc_check("LIST", "", "10 CD\"P\":MKDIR\"N\"");
+    {                                                      // stored as typed: no token inside a word
+        uint16_t p = (uint16_t)(lword(0x19) + 4);
+        static const char want[] = "CD\"P\":MKDIR\"N\"";
+        for (unsigned i = 0; i < sizeof want; i++) TEST_ASSERT_EQUAL_HEX8(want[i], lmem((uint16_t)(p + i)));
+    }
+    bc_check("XDIR=3:PRINT XDIR*5", "", " 15");            // DIR inside a name is left alone
+    bc_check("DIRX=3", "", "?TM ERROR");                   // at the front it is the command
+    g_bc_dir = false;
+    bc_check("DIR", "", "OK");                            // the ROM's DIR, of an empty disk
+    TEST_ASSERT_FALSE(screen_has("<4"));
+    c3_set_trace(NULL);
+    bc_check("CD\"GAMES\"", "", "?SN ERROR");             // as a real CoCo
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_row_skip);
@@ -520,5 +810,7 @@ int main(int, char **) {
     RUN_TEST(test_port_render);
     RUN_TEST(test_typing);
     RUN_TEST(test_directory_drive);
+    RUN_TEST(test_decb_routes);
+    RUN_TEST(test_basic_commands);
     return UNITY_END();
 }
