@@ -1116,7 +1116,7 @@ static void ld_close(void *) { g_ld_opens--; }
 struct ld_out { char path[96]; uint8_t *data; int n; };
 static bool g_ld_lock;
 static int g_ld_room, g_ld_replaced, g_ld_dropped;
-static bool ld_locked(unsigned) { return g_ld_lock; }
+static bool ld_locked(const char *p) { return g_ld_lock && brw_inside("0:/coco", p); }
 static void *ld_create(const char *p, uint8_t *) {
     struct ld_out *o = (struct ld_out *)calloc(1, sizeof *o);
     snprintf(o->path, sizeof o->path, "%s", p);
@@ -1377,7 +1377,8 @@ static void test_folder_files(void) {
     ld_do("SAVE\"NOPE/LONG NAME\"", "?NE ERROR", 60);
     ld_do("SAVE\"A*\"", "?FN ERROR", 60);
     TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
-    g_ld_lock = true;  ld_do("SAVE\"LOCKED\"", "?WP ERROR", 60);  g_ld_lock = false;
+    g_ld_lock = true;  ld_do("SAVE\"LOCKED\"", "?WP ERROR", 60);
+    ld_do("SAVE\"/coco/games/LOCKED\"", "?WP ERROR", 60);  g_ld_lock = false;
     g_ld_room = 1000;                                      // the card fills, part way and at the end
     ld_do("SAVEM\"FULL\",&H4000,&H5000,0", "?DF ERROR", 90);
     ld_do("SAVEM\"FULL\",&H4000,&H43E0,0", "?DF ERROR", 90);
@@ -1454,6 +1455,15 @@ static void test_folder_files(void) {
     g_ld_lock = true;
     ld_do("MKDIR\"X\"", "?WP ERROR", 60);
     ld_do("RMDIR\"GAMES\"", "?WP ERROR", 60);
+    // PIZERO-383: by a whole path as well; but the rest of the card is open.
+    ld_do("MKDIR\"/COCO/X\"", "?WP ERROR", 60);  ld_do("RMDIR\"/COCO/GAMES\"", "?WP ERROR", 60);
+    TEST_ASSERT_FALSE(g_made[0]);
+    ld_do("MKDIR\"/OUT\":PRINT\"NEXT\"", "NEXT", 60);  TEST_ASSERT_EQUAL_STRING("0:/OUT", g_made);  g_made[0] = 0;
+    ld_do("COPY\"THIRD.BIN\" TO \"/COCO/GAMES\"", "?WP ERROR", 60);
+    ld_do("COPY\"THIRD.BIN\" TO \"/OUT.BIN\":PRINT\"NEXT\"", "NEXT", 60);  SAME("0:/OUT.BIN", bin, 5010);
+    ld_do("RENAME\"/OUT.BIN\" TO \"/COCO/OUT2.BIN\"", "?WP ERROR", 60);
+    ld_do("RENAME\"/COCO/THIRD.BIN\" TO \"/X.BIN\"", "?WP ERROR", 60);
+    ld_do("RENAME\"/OUT.BIN\" TO \"/OUT3.BIN\"", "OK", 60);  SAME("0:/OUT3.BIN", bin, 5010);
     ld_do("RENAME\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
     ld_do("COPY\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
     g_ld_lock = false;
@@ -1507,6 +1517,9 @@ static void test_folder_files(void) {
     ld_do("COPY\"L3.TXT\" TO \"/COCO/L3.TXT\":PRINT\"NEXT\"", "NEXT", 200); SAME("0:/coco/L3.TXT", text, 512);
     ld_do("RENAME\"L3.TXT\" TO \"/COCO/L4.TXT\"", "?FN ERROR", 200);
     type("NEW\n10 PRINT\"ONDISK\"\n");
+    g_ld_lock = true;                                      // from a disk, into a folder another drive locks
+    ld_do("SAVE\"/COCO/X\"", "?WP ERROR", 200);  ld_do("MKDIR\"/COCO/X\"", "?WP ERROR", 60);
+    g_ld_lock = false;
     ld_do("MKDIR\"X\"", "A DISK HAS NO FOLDERS IN IT.", 60); TEST_ASSERT_FALSE(g_made[0]);
     ld_do("MKDIR\"/COCO/X\":PRINT\"NEXT\"", "NEXT", 60);      TEST_ASSERT_EQUAL_STRING("0:/COCO/X", g_made);
     g_made[0] = 0;

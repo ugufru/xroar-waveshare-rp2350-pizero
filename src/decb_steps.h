@@ -49,7 +49,8 @@ struct decbs_card {
     // Up to n bytes at off. How many, or -1.
     int  (*read)(void *f, uint32_t off, uint8_t *out, int n);
     void (*close)(void *f);
-    bool (*locked)(unsigned drive);                 // is its folder locked in F12?
+    // Is path in a folder that is locked in F12, whichever drive holds it?
+    bool (*locked)(const char *path);
     // Start writing what will be path. NULL, with twice a BASIC error in *err.
     void *(*create)(const char *path, uint8_t *err);
     bool (*write)(void *f, const uint8_t *in, int n);
@@ -140,9 +141,9 @@ static inline bool decbs_parsed(struct decbs *s, struct basic_ctx *c) {
 
 // Open for output: nothing is on the card under its own name until close.
 static inline uint8_t decbs_create(struct decbs *s, struct decbs_file *f, const char *here, char *path, size_t n) {
-    if (here && s->card->locked(s->drive)) return DECBS_E_WP;
     if (strpbrk(s->name, "*?<>|\"\\")) return DECBS_E_FN;
     if (!fnm_new(&s->card->names, here ? here : BRW_ROOT, s->name, s->ext, path, n)) return BASIC_E_NE;
+    if (s->card->locked(path)) return DECBS_E_WP;
     if (strlen(path) + 5 > n) return DECBS_E_FN;            // .tmp
     if (decbs_writing(s, path)) return BASIC_E_AO;
     uint8_t err = BASIC_E_IO;

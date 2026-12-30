@@ -45,9 +45,9 @@ static inline int folder_path(const struct folder_env *e, struct basic_ctx *c, c
             *said = true;
             return folder_say(c, DECBS_E_FN);
         }
-        if (e->card->locked(d)) return DECBS_E_WP;
     }
-    return brw_go(here ? here : BRW_ROOT, name, path, n) ? 0 : BASIC_E_NE;
+    if (!brw_go(here ? here : BRW_ROOT, name, path, n)) return BASIC_E_NE;
+    return e->card->locked(path) ? DECBS_E_WP : 0;
 }
 
 static inline int mkdir_run(const struct folder_env *e, struct basic_ctx *c, const char *arg, char *reply, size_t n) {

@@ -280,7 +280,7 @@ Next, in order:
 
 1. `354` the rest of sequential files (append, how many at once), and `355` record files.
 2. `373` start in a folder, `367` MOUNT, `361` and `360` the leftovers.
-3. Polish: `377` Mac and PC line ends, `381` COPY, `376` DIR, `383` the folder lock.
+3. Polish: `377` Mac and PC line ends, `381` COPY, `376` DIR.
 
 Separate from the commands: `370` Tab completes file names, `371` brings back the last
 line, `347` (folder drives on a CoCo 2, and a stack-depth question).

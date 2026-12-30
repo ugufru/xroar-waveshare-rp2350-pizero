@@ -667,6 +667,10 @@ bool disk_overlay_edit(const char *path, int drive, bool view, const uint8_t hel
         snprintf(name, sizeof name, "%.*s", (int)strcspn(path, ":"), path);
         if ((view ? text_editor_open_view(path, fill_disk_file, &f)
                   : text_editor_open_disk(path, (unsigned)drive, caps_for(name))) != COCO_TEXT_OK) return false;
+    } else if (view && text_editor_open_view(leaf, fill_card_file, (void *)path) == COCO_TEXT_OK) {
+        // PIZERO-383: in a locked folder. That view has nowhere to save to.
+    } else if (view && !coco_boot_is_log(path)) {
+        return false;                            // a log it cannot read whole opens below, to view only
     } else {
         const struct ovl_file *k = nullptr;      // the settings files open as F11 opens them
         for (const auto &e : k_files) if (!strcasecmp(e.path, path)) k = &e;

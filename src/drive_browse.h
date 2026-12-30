@@ -47,6 +47,12 @@ static inline bool brw_up(char *p) {
     return true;
 }
 
+// Is path dir itself, or anything below it? Case does not matter, as on the card.
+static inline bool brw_inside(const char *dir, const char *path) {
+    size_t l = strlen(dir);
+    return brw_is_root(dir) || (!strncasecmp(dir, path, l) && (!path[l] || path[l] == '/'));
+}
+
 // Where `arg` leads from `here` (PIZERO-365): "GAMES", "..", "../DSK", "/COCO",
 // with "." and doubled slashes dropped. ".." at the top stays there. A disk
 // image counts as a folder, so ".." from one is the folder it is in. False if

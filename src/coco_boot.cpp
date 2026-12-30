@@ -1945,7 +1945,15 @@ static int ff_read(void *f, uint32_t off, uint8_t *out, int n) {
 static void ff_close(void *f) { f_close((FIL *)f); free(f); }
 
 // The lock of the folder F12 put there goes with it when CD moves on.
-static bool ff_locked(unsigned d) { return g_dsk_wp(d) || (g_drive_home[d] && g_drive_home[d][0] == 'R'); }
+// PIZERO-383: where the file is decides, not how it was named. A drive CD has
+// moved still locks the place F12 gave it.
+static bool ff_locked(const char *path) {
+    for (unsigned d = 0; d < COCO_NDRIVE; d++) {
+        if (g_dsk_open[d] && g_dsk_wp(d) && brw_inside(g_dsk_path[d], path)) return true;
+        if (g_drive_home[d] && g_drive_home[d][0] == 'R' && brw_inside(g_drive_home[d] + 1, path)) return true;
+    }
+    return false;
+}
 
 #define TRASH_DIR "0:/coco/trash"
 

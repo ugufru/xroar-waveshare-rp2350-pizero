@@ -2019,6 +2019,9 @@ static int edit_run(struct basic_ctx *c, const char *arg, const char *, char *re
     if (!fnm_find(&coco_boot_files.names, here, name, "TXT", path, sizeof path)
         && !fnm_new(&coco_boot_files.names, here, name, "TXT", path, sizeof path)) return BASIC_E_NE;
     if (strlen(path) + 5 > sizeof path) return DECBS_E_FN;      // room for .tmp when it is saved
+    // Locked in F12: only to look, and nothing new (PIZERO-383).
+    g_edit_view = coco_boot_files.locked(path);
+    if (g_edit_view && !coco_boot_files.names.is_file(path)) return DECBS_E_WP;
     uint32_t size = 0;
     switch (coco_boot_text_check(path, 4096, &size)) {
     case COCO_TEXT_TOO_BIG: snprintf(reply, n, "TOO BIG TO EDIT: %luK, LIMIT 4K\r", (unsigned long)((size + 1023) / 1024)); return 0;
@@ -2040,7 +2043,8 @@ static int kill_run(struct basic_ctx *c, const char *arg, char *reply, size_t n,
     if (!fnm_drive(name, &d) || !name[0]) return TXTC_ROM;
     const char *here = coco_boot_files.folder(d);
     if (!here && name[0] != '/') return TXTC_ROM;
-    if (here && coco_boot_files.locked(d)) return DECBS_E_WP;
+    char path[BRW_PATH_MAX];
+    if (!yes && brw_go(here ? here : BRW_ROOT, name, path, sizeof path) && coco_boot_files.locked(path)) return DECBS_E_WP;
     bool good = false, wild = strpbrk(name, "*?") != nullptr;
     unsigned count = 0;
     if (!yes) {

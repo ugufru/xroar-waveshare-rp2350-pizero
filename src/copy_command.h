@@ -205,7 +205,9 @@ static inline int copy_run(struct copy *k, struct basic_ctx *c, const char *arg,
         k->wild = strpbrk(k->s.name, "*?") != NULL;
         if (k->s.disk && k->d.disk && !k->wild && k->d.name[0]) return TXTC_ROM;
         if ((k->s.disk && !e->is_disk(k->s.drive)) || (k->d.disk && !e->is_disk(k->d.drive))) return BASIC_E_IO;
-        if (k->d.disk ? e->disk_locked(k->d.drive) : e->card->folder(k->d.drive) && k->d.name[0] != '/' && e->card->locked(k->d.drive)) return DECBS_E_WP;
+        char into[BRW_PATH_MAX];
+        if (k->d.disk ? e->disk_locked(k->d.drive)
+                      : brw_go(copy_here(e, &k->d), k->d.name, into, sizeof into) && e->card->locked(into)) return DECBS_E_WP;
         // With a file open there Disk BASIC has its own copy of the FAT.
         if ((k->s.disk && decb_files_open(c, k->s.drive)) || (k->d.disk && decb_files_open(c, k->d.drive))) return BASIC_E_AO;
         if (k->s.disk && e->read(&k->s.drive, RSDOS_FAT_TRACK, RSDOS_FAT_SECTOR, k->sfat)) return BASIC_E_IO;
@@ -256,12 +258,11 @@ static inline int rename_run(const struct copy_env *e, struct basic_ctx *c, cons
         else if (!r && (w->s.disk || w->d.disk)) r = DECBS_E_FN;            // that is COPY's work
     }
     if (!r && strpbrk(w->s.name, "*?")) r = DECBS_E_FN;
-    if (!r && ((e->card->folder(w->s.drive) && w->s.name[0] != '/' && e->card->locked(w->s.drive))
-            || (e->card->folder(w->d.drive) && w->d.name[0] != '/' && e->card->locked(w->d.drive)))) r = DECBS_E_WP;
     if (!r && !fnm_find(&e->card->names, copy_here(e, &w->s), w->s.name, "", from, sizeof from)
            && !(brw_go(copy_here(e, &w->s), w->s.name, from, sizeof from) && !brw_is_root(from) && e->card->names.is_folder(from))) r = BASIC_E_NE;
     if (!r) {
         r = copy_target(e, &w->d, strrchr(from, '/') + 1, path, sizeof path);
+        if (e->card->locked(from) || (!r && e->card->locked(path))) r = DECBS_E_WP;
         size_t l = strlen(from);
         // A folder named again in other capitals is not a move into itself.
         if (r == 0 && !strncasecmp(path, from, l) && path[l] == '/') {

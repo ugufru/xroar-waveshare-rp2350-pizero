@@ -90,7 +90,7 @@ Nothing empties it by itself.
 | `?NE` | No such file, or no such folder |
 | `?AE` | That name is taken: `COPY`, `RENAME` and `MKDIR` never write over anything |
 | `?AO` | In use: a file is open, or a drive holds that disk or folder |
-| `?WP` | Locked: **W** in **F12**, or a read-only file. Also `OPEN"D"` in a folder, which cannot be done yet |
+| `?WP` | Locked: in a folder locked with **W** in **F12**, or a read-only file. Also `OPEN"D"` in a folder, which cannot be done yet |
 | `?FN` | A name that cannot be used there, such as a long one going into a `.DSK` |
 | `?DF` | No room on the disk or card |
 | `?IO` | Nothing in that drive, or the card could not be read |

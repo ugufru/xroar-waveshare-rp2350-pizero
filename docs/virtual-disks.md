@@ -116,10 +116,11 @@ Ours alone: `CD`, `MKDIR`, `RMDIR`, `RUNM`, `RESTART`, and `EDIT` with a name.
 - **A copy or an edit into a `.DSK`** writes to free space first, then the FAT, then the
   directory, so the old version is good until the new one is.
 - **A drive cannot be moved with a file open on it**, for the same reason: `CD` says `?AO ERROR`.
-- **A locked folder** (**W** in **F12**) refuses `SAVE`, `KILL`, `COPY`, `RENAME`, `MKDIR` and
-  `RMDIR`. The lock belongs to the drive, not to the files: a path from the top of the card
-  (`"/COCO/X"`) gets past it in the last four, any command can reach the folder from another
-  drive, and `EDIT` does not check it at all (PIZERO-383).
+- **A locked folder** (**W** in **F12**) is locked for every BASIC command, with everything below
+  it, from any drive and by any path: `ff_locked` in `src/coco_boot.cpp` looks at where the file
+  is. Changing it gives `?WP ERROR`, and `EDIT` only shows it. Copying out of it is allowed. The
+  lock is for BASIC: the F11 list still edits files there, and F12 can still make and rename
+  disks.
 
 ## What it costs
 

@@ -73,11 +73,22 @@ static void test_go(void) {                      // PIZERO-365: CD
     TEST_ASSERT_FALSE(brw_go("0:/coco", "ABCD", out, sizeof out));
 }
 
+// PIZERO-383: what a locked folder covers.
+static void test_inside(void) {
+    TEST_ASSERT_TRUE(brw_inside("0:/coco", "0:/coco"));
+    TEST_ASSERT_TRUE(brw_inside("0:/coco", "0:/COCO/bin/X.BIN"));
+    TEST_ASSERT_FALSE(brw_inside("0:/coco", "0:/coconut/X.BIN"));
+    TEST_ASSERT_FALSE(brw_inside("0:/coco/bin", "0:/coco"));
+    TEST_ASSERT_FALSE(brw_inside("0:/coco/BACH.DSK", "0:/coco/BACH.DSK2"));
+    TEST_ASSERT_TRUE(brw_inside("0:/", "0:/coco/X"));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_norm);
     RUN_TEST(test_up_and_join);
     RUN_TEST(test_fit_keeps_the_end);
     RUN_TEST(test_go);
+    RUN_TEST(test_inside);
     return UNITY_END();
 }
