@@ -152,6 +152,19 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
 - **The pretend floppy of a folder is built when Disk BASIC first asks for it**, not
   by CD: it opens every file.
 
+## KILL (PIZERO-356), and giving a command back to the ROM
+
+- **Which of us a command is for can depend on its argument**, which is only
+  known once it is evaluated. `basic_to_rom` then hands the whole statement
+  back: the text pointer goes to the character before it, `$ADC6` goes on the
+  stack as a return address, and the CPU goes to CHRGET at `$9F`, so A and the
+  flags are as the ROM expects **[T]**. That lands on our own check once more, so
+  `start` has to let the next statement by. The argument is evaluated twice.
+- **A question** (`TXTC_ASK`) waits at `$A171`; anything but Y is no, BREAK
+  included. Ask only at the prompt (`txtc_typed`), never in a program **[T]**.
+- **Long work is done in parts** (`TXTC_MORE`): one file, then the ROM's delay, so
+  the picture and sound go on.
+
 ## EDIT (PIZERO-378)
 
 - **A ROM command can be shared by what follows it.** `EDIT 10` is Extended

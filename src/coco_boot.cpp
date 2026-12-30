@@ -1972,6 +1972,66 @@ static bool to_trash(const char *path) {
     return fr == FR_OK;
 }
 
+// ---- KILL (PIZERO-356) ----
+
+static bool in_trash(const char *path) { return !strncasecmp(path, TRASH_DIR "/", sizeof TRASH_DIR); }
+
+// One file: to the trash, or for good if it is there already. 0, or twice a
+// BASIC error number.
+static int kill_one(const char *path) {
+    FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
+    if (!fi) return BASIC_E_OM;
+    FRESULT fr = f_stat(path, fi);
+    bool ro = fr == FR_OK && (fi->fattrib & AM_RDO);
+    free(fi);
+    if (fr != FR_OK) return fr == FR_NO_FILE || fr == FR_NO_PATH ? BASIC_E_NE : BASIC_E_IO;
+    if (ro) return DECBS_E_WP;
+    // Something open cannot be moved: a file in use, or a disk in a drive.
+    FIL *f = (FIL *)malloc(sizeof *f);
+    if (!f) return BASIC_E_OM;
+    fr = f_open(f, path, FA_WRITE | FA_OPEN_EXISTING);
+    if (fr == FR_OK) f_close(f);
+    free(f);
+    if (fr != FR_OK) return fr == FR_LOCKED ? BASIC_E_AO : BASIC_E_IO;
+    if (!in_trash(path)) return to_trash(path) ? 0 : BASIC_E_IO;
+    fr = f_unlink(path);
+    Serial.printf("[file] %s deleted (%d)\r\n", path, fr);
+    return fr == FR_OK ? 0 : BASIC_E_IO;
+}
+
+extern "C" int coco_boot_kill(const char *here, const char *name, bool *for_good, unsigned *count, bool only_count) {
+    char path[BRW_PATH_MAX];
+    if (!strpbrk(name, "*?")) {
+        if (!fnm_find(&coco_boot_files.names, here ? here : BRW_ROOT, name, "", path, sizeof path)) return BASIC_E_NE;
+        *for_good = in_trash(path);
+        *count = 1;
+        return only_count ? 0 : kill_one(path);
+    }
+    if (!only_count) {                          // the first that matches, one a call
+        if (!fnm_find(&coco_boot_files.names, here ? here : BRW_ROOT, name, "", path, sizeof path)) { *count = 0; return 0; }
+        *count = 1;
+        return kill_one(path);
+    }
+    *count = 0;
+    if (!brw_go(here ? here : BRW_ROOT, name, path, sizeof path)) return BASIC_E_NE;
+    char *leaf = strrchr(path, '/') + 1;
+    char pat[BRW_PATH_MAX];
+    strcpy(pat, leaf);
+    brw_up(path);
+    if (strpbrk(path, "*?")) return BASIC_E_NE;                 // no wild folders
+    struct ws { DIR d; FILINFO fi; } *w = (struct ws *)malloc(sizeof(struct ws));
+    if (!w) return BASIC_E_OM;
+    FRESULT fr = f_opendir(&w->d, path);
+    if (fr == FR_OK) {
+        while (f_readdir(&w->d, &w->fi) == FR_OK && w->fi.fname[0])
+            if (w->fi.fname[0] != '.' && !(w->fi.fattrib & (AM_DIR | AM_HID | AM_SYS)) && dirc_match(pat, w->fi.fname)) ++*count;
+        f_closedir(&w->d);
+    }
+    free(w);
+    *for_good = !strcasecmp(path, TRASH_DIR);
+    return *count ? 0 : BASIC_E_NE;
+}
+
 struct ff_out { FIL f; char path[BRW_PATH_MAX]; };
 
 static void *ff_create(const char *path, uint8_t *err) {

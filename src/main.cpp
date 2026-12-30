@@ -1697,15 +1697,16 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT };
+enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL };
 static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD },
-    { "\xB6", BW_EDIT } };
+    { "\xB6", BW_EDIT }, { "\xD2", BW_KILL } };
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
 static struct decbs g_decbs;                      // PIZERO-350: files open in folders
 static bool basic_routine(struct basic_ctx *c) { g_decbs.card = &coco_boot_files; return decbs_routine(&g_decbs, c); }
-static void basic_reset(void) { decbs_reset(&g_decbs); }
+static bool g_rom_next;                           // the next statement is one we gave back
+static void basic_reset(void) { decbs_reset(&g_decbs); g_rom_next = false; }
 static const struct basic_commands k_basic_commands = {
     k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_start, basic_step, basic_cancel,
     DECBS_BLOCKS, basic_routine, basic_reset };
@@ -2025,7 +2026,38 @@ static int edit_run(struct basic_ctx *c, const char *arg, char *reply, size_t n)
     return 0;
 }
 
+// PIZERO-356: KILL"X.BAS", KILL"*.BAK". In a disk it is the ROM's.
+static unsigned g_killed;
+static int kill_run(struct basic_ctx *c, const char *arg, char *reply, size_t n, bool yes) {
+    char name[256];
+    unsigned d = c->peek(DECB_DEFDRV) & 3;
+    snprintf(name, sizeof name, "%s", arg ? arg : "");
+    if (!fnm_drive(name, &d) || !name[0]) return TXTC_ROM;
+    const char *here = coco_boot_files.folder(d);
+    if (!here && name[0] != '/') return TXTC_ROM;
+    if (here && coco_boot_files.locked(d)) return DECBS_E_WP;
+    bool good = false, wild = strpbrk(name, "*?") != nullptr;
+    unsigned count = 0;
+    if (!yes) {
+        g_killed = 0;
+        if (wild && txtc_typed(c)) {
+            int e = coco_boot_kill(here, name, &good, &count, true);
+            if (e) return e;
+            snprintf(reply, n, good ? "DELETE %u FILE%s FOR GOOD? " : "KILL %u FILE%s? ", count, count == 1 ? "" : "S");
+            return TXTC_ASK;
+        }
+    }
+    int e = coco_boot_kill(here, name, &good, &count, false);
+    if (e) return e;
+    g_killed += count;
+    if (wild && count) return TXTC_MORE;
+    return wild && !g_killed ? BASIC_E_NE : 0;
+}
+static int kill_first(struct basic_ctx *c, const char *arg, char *reply, size_t n) { return kill_run(c, arg, reply, n, g_killed != 0); }
+static int kill_yes(struct basic_ctx *c, const char *arg, char *reply, size_t n) { return kill_run(c, arg, reply, n, true); }
+
 static int basic_start(int id, struct basic_ctx *c) {
+    if (g_rom_next) { g_rom_next = false; return BASIC_LEAVE; }
     if (id == BW_EDIT && !txtc_edit_is_ours(c)) return BASIC_LEAVE;
     if (id == BW_DIR) {                           // PIZERO-359
         // In one piece, with the card's half behind it. No memory: the ROM's DIR.
@@ -2034,10 +2066,13 @@ static int basic_start(int id, struct basic_ctx *c) {
         dirc_begin(g_dirc, &coco_boot_dir_src, g_dirc + 1, c->peek(0x095A) & 3, IS_COCO3());
         return BASIC_RUN;
     }
-    if (id == BW_CD || id == BW_EDIT) {
+    if (id == BW_CD || id == BW_EDIT || id == BW_KILL) {
         g_txtc = (struct txtc *)malloc(sizeof *g_txtc);
         if (!g_txtc) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
-        txtc_begin(g_txtc, id == BW_CD ? cd_run : edit_run);
+        txtc_begin(g_txtc, id == BW_CD ? cd_run : id == BW_EDIT ? edit_run : kill_first);
+        g_txtc->yes = kill_yes;
+        g_txtc->at = c->at;
+        g_killed = 0;
         if (id == BW_EDIT) g_txtc->wait = TXTC_EDIT_WAIT;
         return BASIC_RUN;
     }
@@ -2059,6 +2094,7 @@ static void basic_cancel(void) {
 
 static bool basic_step(struct basic_ctx *c) {
     if (g_dirc ? dirc_step(g_dirc, c) : txtc_step(g_txtc, c)) return true;
+    g_rom_next = g_txtc && g_txtc->rom;
     basic_cancel();
     return false;
 }

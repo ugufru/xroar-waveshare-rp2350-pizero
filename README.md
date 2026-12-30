@@ -200,7 +200,10 @@ power-off: F12's choice of drives comes back then. `DIR` lists where you are, `D
 `DIR"/COCO/BIN"` looks somewhere else without going. `LOAD"GAMES/ZAXXON REMIX"`, `LOADM"/COCO/BIN/INV*"` and `RUN"HELLO"` take long names, folders and
 wildcards (the first match), and files of any size. `SAVE`, `SAVEM` and `OPEN"O"` make
 ordinary files on the card, by the same names. Saving over a file moves the old one to `/coco/trash`. **W** in
-**F12** locks a folder. `KILL`, `RENAME` and `COPY` do not work in a folder yet.
+**F12** locks a folder. `KILL"OLD.BAS"` moves a file to
+`/coco/trash`, and `KILL"*.BAK"` shows how many match and asks first (in a program it does not ask). Killing a
+file that is in the trash deletes it for good, so `KILL"/COCO/TRASH/*"` empties it. `RENAME` and `COPY` do not
+work in a folder yet.
 `EDIT"NOTES"` opens `NOTES.TXT` in the text editor, new if there is none; **Ctrl-S** saves and **ESC** goes
 back to BASIC. The limit is 4K. It works inside a `.DSK` too, unless the disk is
 read-only or a program has a file open on it; then you can only look. In `/coco/log`, a bigger file shows its

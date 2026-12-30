@@ -57,6 +57,7 @@ static int basic_word_match(const struct basic_word *words, int n, Peek peek, ui
 #define BASIC_R_STRING 0xB654       // after that, a string: X = address, B = length
 #define BASIC_R_BYTE   0xB70E       // after that, a number: B = 0-255, or ?FC ERROR
 #define BASIC_R_PUT    0xA282       // print A
+#define BASIC_R_CHRGET 0x9F         // the next character, and its flags
 #define BASIC_R_KEY    0xA171       // wait for a key, cursor blinking: A
 #define BASIC_R_BREAK  0xA549       // stop if BREAK is down; Shift-@ pauses
 #define BASIC_R_DELAY  0xA7D3       // 8 cycles times X
@@ -69,6 +70,7 @@ struct basic_ctx {
     void (*poke)(uint16_t a, uint8_t v);
     uint16_t pc, s, x;
     uint8_t a, b;
+    uint16_t at;                    // for start: where the statement begins
 };
 
 // What start and step say. LEAVE (start only) gives the statement to the ROM;
@@ -103,6 +105,18 @@ static inline void basic_done(struct basic_ctx *c) {
     c->pc = basic_peek16(c, c->s);
     c->s = (uint16_t)(c->s + 2);
 }
+// Give the statement at `at` to the ROM after all, with nothing left on the
+// stack: CHRGET reads its first character again and returns to the
+// dispatcher. That lands on us once more, and start must say LEAVE.
+static inline void basic_to_rom(struct basic_ctx *c, uint16_t at) {
+    at--;
+    c->poke(BASIC_CHARAD, (uint8_t)(at >> 8));
+    c->poke(BASIC_CHARAD + 1, (uint8_t)at);
+    c->s = (uint16_t)(c->s - 2);
+    c->poke(c->s, BASIC_STATEMENT >> 8);
+    c->poke((uint16_t)(c->s + 1), BASIC_STATEMENT & 0xFF);
+    c->pc = BASIC_R_CHRGET;
+}
 static inline void basic_error(struct basic_ctx *c, uint8_t twice) { c->b = twice; c->pc = BASIC_R_ERROR; }
 static inline bool basic_at_end(struct basic_ctx *c) {
     uint8_t t = c->peek(basic_peek16(c, BASIC_CHARAD));
@@ -126,6 +140,7 @@ static inline int basic_landed(const struct basic_commands *k, bool on, bool *ac
     if (!id) return BASIC_LEAVE;
     c->poke(BASIC_CHARAD, (uint8_t)(args >> 8));
     c->poke(BASIC_CHARAD + 1, (uint8_t)args);
+    c->at = at;
     int r = k->start(id, c);
     if (r == BASIC_ERROR) return BASIC_RUN;         // the registers are set up for it
     if (r == BASIC_RUN) *active = k->step(c);

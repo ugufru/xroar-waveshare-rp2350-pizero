@@ -1139,7 +1139,34 @@ static bool ld_writing(void *f, const char *p) { return !strcasecmp(((struct ld_
 static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_is_folder, ld_first }, ld_open, ld_read, ld_close,
     ld_locked, ld_create, ld_write, ld_finish, ld_writing };
 static bool ld_routine(struct basic_ctx *c) { return decbs_routine(&g_ld, c); }
-static const struct basic_commands k_ldc = { k_dc_words, 0, dc_start, dc_step, dc_cancel, DECBS_BLOCKS, ld_routine, NULL };
+// PIZERO-356: KILL's steps. Names in g_kf are what a folder holds.
+static char g_kf[12][16];
+static int g_kn, g_kdone, g_kwas;
+static bool g_kdisk, g_krom, g_kbegan;
+static int k_kill(struct basic_ctx *c, const char *arg, char *reply, size_t n, bool yes) {
+    if (g_kdisk || !arg || !arg[0]) return TXTC_ROM;
+    bool wild = strpbrk(arg, "*?") != NULL;
+    int hits = 0, one = -1;
+    for (int i = 0; i < g_kn; i++) if (dirc_match(arg, g_kf[i])) { hits++; one = i; }
+    if (!yes && !hits) return BASIC_E_NE;
+    if (!yes && wild && txtc_typed(c)) { snprintf(reply, n, "KILL %d FILES? ", hits); return TXTC_ASK; }
+    if (one < 0) return 0;
+    memmove(g_kf[one], g_kf[one + 1], (size_t)(11 - one) * 16);
+    g_kn--; g_kdone++;
+    return wild ? TXTC_MORE : 0;
+}
+static int k_first(struct basic_ctx *c, const char *a, char *r, size_t n) { bool y = g_kbegan; g_kbegan = true; return k_kill(c, a, r, n, y); }
+static int k_yes(struct basic_ctx *c, const char *a, char *r, size_t n) { return k_kill(c, a, r, n, true); }
+static struct txtc g_kt;
+static int k_start(int, struct basic_ctx *c) {
+    if (g_krom) { g_krom = false; g_kwas++; return BASIC_LEAVE; }
+    txtc_begin(&g_kt, k_first); g_kt.yes = k_yes; g_kt.at = c->at; g_kbegan = false;
+    return BASIC_RUN;
+}
+static bool k_step(struct basic_ctx *c) { bool on = txtc_step(&g_kt, c); if (!on) g_krom = g_kt.rom; return on; }
+static void k_cancel(void) {}
+static const struct basic_word k_kwords[] = { { "\xD2", 1 } };
+static const struct basic_commands k_ldc = { k_kwords, 1, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
     struct c3_regs r;
     c3_regs(&r);
@@ -1301,6 +1328,24 @@ static void test_folder_files(void) {
     g_ld_room = 60000;
     ld_do("PRINT 6*7", " 42", 20);
 
+    static const char *const kf[] = { "A.BAS", "B.BAK", "C.BAK", "D.BAK", "E.BAK", "F.TXT" };
+    g_kn = 6; g_kdone = g_kwas = 0; g_kdisk = g_krom = false;
+    for (int i = 0; i < 6; i++) strcpy(g_kf[i], kf[i]);
+    ld_do("KILL\"A.BAS\":PRINT\"NEXT\"", "NEXT", 60);  TEST_ASSERT_EQUAL_INT(5, g_kn);
+    ld_do("KILL\"A.BAS\"", "?NE ERROR", 60);
+    ld_do("KILL\"F.TXT\"X", "?SN ERROR", 60);          TEST_ASSERT_EQUAL_INT(5, g_kn);
+    ld_do("KILL 5", "?TM ERROR", 60);
+    ld_do("KILL\"*.BAK\":PRINT\"NEXT\"", "KILL 4 FILES? ", 60);
+    SEES_NOT("\nNEXT"); TEST_ASSERT_EQUAL_INT(5, g_kn);
+    type("N"); run_fields(30); SEES("KILL 4 FILES? N"); SEES("OK"); TEST_ASSERT_EQUAL_INT(5, g_kn);
+    ld_do("KILL\"*.BAK\"", "KILL 4 FILES? ", 60);
+    c3_key(2, 6, 1); run_fields(5); c3_key(2, 6, 0); run_fields(30); TEST_ASSERT_EQUAL_INT(5, g_kn);   // BREAK
+    ld_do("KILL\"*.BAK\"", "KILL 4 FILES? ", 60);
+    type("Y"); run_fields(30); SEES("KILL 4 FILES? Y"); TEST_ASSERT_EQUAL_INT(1, g_kn);
+    strcpy(g_kf[1], "G.BAK"); strcpy(g_kf[2], "H.BAK"); g_kn = 3;
+    type("NEW\n10 A$=\"*.BAK\":KILL A$:PRINT\"DONE\"\n");
+    ld_do("RUN", "DONE", 60); SEES_NOT("FILES?"); TEST_ASSERT_EQUAL_INT(1, g_kn);
+
     // A real disk in the drive: its own files are the ROM's, a path is ours,
     // and a path never writes to it.
     g_ld_here = NULL;
@@ -1320,7 +1365,13 @@ static void test_folder_files(void) {
     ld_do("RUN\"D\"", "ONDISK", 200);
     ld_do("RUN\"MORE\"", "EDITED", 200);
     ld_do("PRINT FREE(0)", " 65", 100);
+    g_kdisk = true;                                        // KILL there goes back to the ROM whole
     ld_do("KILL\"TEST.BAS\":PRINT FREE(0)", " 66", 200);
+    TEST_ASSERT_EQUAL_INT(1, g_kwas);
+    ld_do("KILL", "ERROR", 60);
+    type("NEW\n10 SAVE\"T2\":IF 1=1 THEN KILL\"T2.BAS\":PRINT\"GONE\"FREE(0)\n");
+    ld_do("RUN", "GONE 66", 400);
+    type("NEW\n10 PRINT\"ONDISK\"\n");
     int w = g_ld_writes;
     ld_do("SAVE\"/COCO/X\"", "OK", 200);                      // to the card, not the disk
     TEST_ASSERT_NOT_NULL(ld_at("0:/coco/X.BAS"));

@@ -212,6 +212,11 @@ const struct coco_rom_status *coco_boot_rom_status(void);
 // PIZERO-365: CD. The drive goes there until power-off (drives.txt keeps F12's
 // choice). 0, or twice a BASIC error number with the drive left as it was.
 int coco_boot_cd(unsigned drive, const char *arg);
+// PIZERO-356: KILL in the folder `here` (NULL: name is a whole path). A file
+// goes to /coco/trash, or for good if that is where it is. With only_count,
+// nothing is done but the counting. Otherwise one file a call: *count is how
+// many went, 0 when a pattern has no more. 0, or twice a BASIC error number.
+int coco_boot_kill(const char *here, const char *name, bool *for_good, unsigned *count, bool only_count);
 // PIZERO-350: the card, for Disk BASIC's file routines (decb_steps.h).
 struct decbs_card;
 extern const struct decbs_card coco_boot_files;

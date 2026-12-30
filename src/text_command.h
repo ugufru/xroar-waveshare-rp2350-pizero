@@ -1,5 +1,5 @@
 // text_command.h: a BASIC command that takes one optional string, does one
-// thing on the card and may print a line: CD (PIZERO-365), EDIT (378). Pure logic,
+// thing on the card and may print a line: CD (PIZERO-365), EDIT (378), KILL (356). Pure logic,
 // host-tested with the real ROMs in test/test_coco3_boot. How a command
 // runs: lib/coco_machine/src/basic_words.h.
 
@@ -13,12 +13,20 @@
 #include "../lib/coco_machine/src/basic_words.h"
 
 struct txtc;
+#define TXTC_PAUSE 900              // between parts: about half a frame
 // Do it. arg is NULL when none was given. Leave a line for the screen, ending
-// in 13, in reply ("" for none). 0, or twice a BASIC error number.
+// in 13, in reply ("" for none). 0, or twice a BASIC error number, or:
+//   TXTC_ROM   not ours: the ROM does the whole command (t->rom is then set,
+//              and start must let the next statement by)
+//   TXTC_ASK   reply is a question; the second function runs if the answer is Y
+//   TXTC_MORE  only part is done; call the same function again
+enum { TXTC_ROM = 0x100, TXTC_ASK, TXTC_MORE };
 typedef int (*txtc_fn)(struct basic_ctx *c, const char *arg, char *reply, size_t n);
 
 struct txtc {
-    txtc_fn run;
+    txtc_fn run, yes;
+    uint16_t at;                    // where the statement begins
+    bool given, asking, again, rom;
     uint8_t step;
     uint16_t wait;                  // then pause this long (BASIC_R_DELAY), before the next statement
     uint16_t outpos;
@@ -27,11 +35,13 @@ struct txtc {
 
 static inline void txtc_begin(struct txtc *t, txtc_fn run) { memset(t, 0, sizeof *t); t->run = run; }
 
+// At the prompt, not in a program: someone is there to answer.
+static inline bool txtc_typed(struct basic_ctx *c) { return c->peek(BASIC_CURLIN) == 0xFF && c->peek(BASIC_DEVNUM) == 0; }
+
 static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
-    bool given = true;
     for (;;) switch (t->step) {
     case 0:
-        if (basic_at_end(c)) { given = false; t->step = 3; break; }
+        if (basic_at_end(c)) { t->step = 3; break; }
         t->step = 1;
         basic_call(c, BASIC_R_EVAL);
         return true;
@@ -42,17 +52,33 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
     case 2:
         for (unsigned i = 0; i < c->b; i++) t->arg[i] = (char)c->peek((uint16_t)(c->x + i));
         t->arg[c->b] = 0;
+        t->given = true;
         t->step = 3;
         break;
     case 3: {
         if (!basic_at_end(c)) { basic_error(c, BASIC_E_SN); return false; }
-        int e = t->run(c, given ? t->arg : NULL, t->out, sizeof t->out);
+        int e = t->run(c, t->given ? t->arg : NULL, t->out, sizeof t->out);
+        if (e == TXTC_ROM) { t->rom = true; basic_to_rom(c, t->at); return false; }
+        if (e == TXTC_MORE) { c->x = TXTC_PAUSE; basic_call(c, BASIC_R_DELAY); return true; }
+        t->asking = e == TXTC_ASK;
+        if (t->asking) e = 0;
         if (e) { basic_error(c, (uint8_t)e); return false; }
         t->step = 4;
         break;
     }
+    case 5: {
+        bool yes = c->a == 'Y' || c->a == 'y';
+        strcpy(t->out, yes ? "Y\r" : "N\r");
+        t->outpos = 0;
+        t->asking = false;
+        t->step = 4;
+        if (yes) { t->run = t->yes; t->again = true; }
+        break;
+    }
     default:
         if (t->out[t->outpos]) { c->a = (uint8_t)t->out[t->outpos++]; basic_call(c, BASIC_R_PUT); return true; }
+        if (t->asking) { t->step = 5; basic_call(c, BASIC_R_KEY); return true; }
+        if (t->again) { t->again = false; t->outpos = 0; t->out[0] = 0; t->step = 3; break; }
         if (t->wait) { c->x = t->wait; t->wait = 0; basic_call(c, BASIC_R_DELAY); return true; }
         basic_done(c);
         return false;
