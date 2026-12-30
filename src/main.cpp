@@ -121,6 +121,8 @@ extern "C" {
 
 #include "coco_boot.h"
 #include "dir_command.h"       // PIZERO-359
+#include "text_command.h"      // PIZERO-365
+#include "drive_browse.h"
 #include "dsk_catalog.h"   // PIZERO-81a
 #include "disk_overlay.h"  // PIZERO-81/114: F12 disk drives overlay
 #include "rsdos_dir.h"     // PIZERO-81d: find the program to run on a disk
@@ -1693,8 +1695,8 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1, BW_DIR };
-static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR } };
+enum { BW_RESTART = 1, BW_DIR, BW_CD };
+static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD } };
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
@@ -1944,6 +1946,23 @@ static bool disk_run_command(char *out, size_t out_sz) {
 }
 
 static struct dirc *g_dirc;                       // DIR's memory, while it runs
+static struct txtc *g_txtc;                       // or CD's
+
+// PIZERO-365: CD"GAMES", CD"..", CD"/", CD"BACH.DSK"; CD alone says where you are.
+static int cd_run(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+    unsigned d = c->peek(DECB_DEFDRV) & 3;
+    if (arg && arg[0]) {
+        if (decb_files_open(c, d)) return BASIC_E_AO;
+        return coco_boot_cd(d, arg);
+    }
+    const char *p = coco_boot_drive_path(d);
+    char where[12] = "";
+    if (d) snprintf(where, sizeof where, "DRIVE %u  ", d);
+    if (p) snprintf(reply, n, "%s%s\r", where, p + 2);
+    else snprintf(reply, n, "DRIVE %u IS EMPTY\r", d);
+    for (; *reply; reply++) *reply = decb_upper(*reply);
+    return 0;
+}
 
 static int basic_start(int id, struct basic_ctx *c) {
     if (id == BW_DIR) {                           // PIZERO-359
@@ -1951,6 +1970,12 @@ static int basic_start(int id, struct basic_ctx *c) {
         g_dirc = (struct dirc *)malloc(sizeof *g_dirc + coco_boot_dir_ctx_size);
         if (!g_dirc) { Serial.print("[dir] no memory for DIR: the ROM's own\r\n"); return BASIC_LEAVE; }
         dirc_begin(g_dirc, &coco_boot_dir_src, g_dirc + 1, c->peek(0x095A) & 3, IS_COCO3());
+        return BASIC_RUN;
+    }
+    if (id == BW_CD) {
+        g_txtc = (struct txtc *)malloc(sizeof *g_txtc);
+        if (!g_txtc) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
+        txtc_begin(g_txtc, cd_run);
         return BASIC_RUN;
     }
     // PIZERO-374: RESTART is CTRL-ESC's reboot, without the question. loop()
@@ -1962,14 +1987,15 @@ static int basic_start(int id, struct basic_ctx *c) {
 }
 
 static void basic_cancel(void) {
-    if (!g_dirc) return;
-    dirc_close(g_dirc);
+    if (g_dirc) dirc_close(g_dirc);
     free(g_dirc);
+    free(g_txtc);
     g_dirc = nullptr;
+    g_txtc = nullptr;
 }
 
 static bool basic_step(struct basic_ctx *c) {
-    if (dirc_step(g_dirc, c)) return true;
+    if (g_dirc ? dirc_step(g_dirc, c) : txtc_step(g_txtc, c)) return true;
     basic_cancel();
     return false;
 }

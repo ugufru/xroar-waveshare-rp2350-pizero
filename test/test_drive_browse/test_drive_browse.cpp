@@ -49,10 +49,35 @@ static void test_fit_keeps_the_end(void) {
     TEST_ASSERT_EQUAL_INT(0, strncmp(o, "...", 3));
 }
 
+static void go(const char *here, const char *arg, const char *want) {
+    char out[BRW_PATH_MAX];
+    TEST_ASSERT_TRUE(brw_go(here, arg, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING(want, out);
+}
+static void test_go(void) {                      // PIZERO-365: CD
+    go("0:/coco", "GAMES", "0:/coco/GAMES");
+    go("0:/coco", "GAMES/ARCADE/", "0:/coco/GAMES/ARCADE");
+    go("0:/coco/dsk", "..", "0:/coco");
+    go("0:/coco", "..", "0:/");
+    go("0:/", "..", "0:/");
+    go("0:/", "coco", "0:/coco");
+    go("0:/coco/dsk", "../bin", "0:/coco/bin");
+    go("0:/coco/dsk", "../../..", "0:/");
+    go("0:/coco/dsk", "/", "0:/");
+    go("0:/coco/dsk", "/x//./y", "0:/x/y");
+    go("0:/coco/dsk/BACH.DSK", "..", "0:/coco/dsk");
+    go(NULL, "coco", "0:/coco");
+    go("0:/coco", ".hidden", "0:/coco/.hidden");
+    char out[12];
+    TEST_ASSERT_TRUE(brw_go("0:/coco", "ABC", out, sizeof out));       // 11 and its NUL
+    TEST_ASSERT_FALSE(brw_go("0:/coco", "ABCD", out, sizeof out));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_norm);
     RUN_TEST(test_up_and_join);
     RUN_TEST(test_fit_keeps_the_end);
+    RUN_TEST(test_go);
     return UNITY_END();
 }

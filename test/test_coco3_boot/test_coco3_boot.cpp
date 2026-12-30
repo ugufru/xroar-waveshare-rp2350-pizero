@@ -21,6 +21,7 @@
 
 #include "../../lib/coco_machine/src/basic_words.h"
 #include "../../src/dir_command.h"
+#include "../../src/text_command.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -871,11 +872,26 @@ static struct dirc g_dc;
 static bool g_dc_active;
 static int g_dc_cancels;
 static uint8_t dc_peek(uint16_t a) { return lmem(a); }
-static int dc_start(int, struct basic_ctx *c) { dirc_begin(&g_dc, &k_ff, NULL, c->peek(0x095A), true); return BASIC_RUN; }
-static bool dc_step(struct basic_ctx *c) { return dirc_step(&g_dc, c); }
+static struct txtc g_tc;                                  // PIZERO-365: CD
+static int g_dc_id;
+static char g_cd_log[300];
+static int cd_fake(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+    unsigned d = c->peek(DECB_DEFDRV);
+    if (arg && decb_files_open(c, d)) return BASIC_E_AO;
+    snprintf(g_cd_log, sizeof g_cd_log, "%u:%s", d, arg ? arg : "(none)");
+    if (!arg) snprintf(reply, n, "/COCO\r");
+    return arg && !strcmp(arg, "NOPE") ? BASIC_E_NE : 0;
+}
+static int dc_start(int id, struct basic_ctx *c) {
+    g_dc_id = id;
+    if (id == 2) txtc_begin(&g_tc, cd_fake);
+    else dirc_begin(&g_dc, &k_ff, NULL, c->peek(0x095A), true);
+    return BASIC_RUN;
+}
+static bool dc_step(struct basic_ctx *c) { return g_dc_id == 2 ? txtc_step(&g_tc, c) : dirc_step(&g_dc, c); }
 static void dc_cancel(void) { dirc_close(&g_dc); g_dc_cancels++; }
-static const struct basic_word k_dc_words[] = { { "\xCE", 1 } };
-static const struct basic_commands k_dc = { k_dc_words, 1, dc_start, dc_step, dc_cancel };
+static const struct basic_word k_dc_words[] = { { "\xCE", 1 }, { "CD", 2 } };
+static const struct basic_commands k_dc = { k_dc_words, 2, dc_start, dc_step, dc_cancel };
 
 static void dc_landed(void) {
     struct c3_regs r;
@@ -985,6 +1001,50 @@ static void test_dir_command(void) {
     c3_set_traps(0, NULL);
 }
 
+static void cd_check(const char *cmd, const char *log, const char *shown) {
+    g_cd_log[0] = 0;
+    type("CLS\n"); type(cmd); type("\n"); run_fields(60);
+    if (strcmp(log, g_cd_log) || !screen_has(shown)) { printf("  %s: %s\n", cmd, g_cd_log); print_screen(); }
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(log, g_cd_log, cmd);
+    TEST_ASSERT_TRUE_MESSAGE(screen_has(shown), cmd);
+}
+// PIZERO-365: CD's own steps, and the open-file check against Disk BASIC's.
+static void test_cd_command(void) {
+    static uint8_t dos[8192];
+    const char *dir = getenv("COCO_ROM_DIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/disk11.rom", dir ? dir : "");
+    FILE *fp = fopen(path, "rb");
+    size_t n = fp ? fread(dos, 1, sizeof dos, fp) : 0;
+    if (fp) fclose(fp);
+    if (!load_rom() || n != sizeof dos) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom and disk11.rom");
+    memset(g_img, 0xFF, sizeof g_img);
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    c3_set_disk(dos, img_read);
+    c3_set_disk_write(img_write);
+    run_fields(240);
+    g_dc_active = false;
+    c3_set_traps(1u << (BASIC_STATEMENT >> 11), dc_landed);
+    cd_check("CD", "0:(none)", "/COCO");
+    cd_check("CD\"GAMES\":PRINT\"NEXT\"", "0:GAMES", "NEXT");
+    cd_check("A$=\"..\":CD A$+\"/BIN\"", "0:../BIN", "OK");
+    cd_check("CD\"NOPE\"", "0:NOPE", "?NE ERROR");
+    cd_check("CD 5", "", "?TM ERROR");
+    cd_check("CD\"A\"X", "", "?SN ERROR");
+    cd_check("CD=5:PRINT CD*2", "", " 10");
+    cd_check("DRIVE 1:CD\"X\":DRIVE 0", "1:X", "OK");
+    cd_check("IF 1=1 THEN CD ELSE CD\"Y\"", "0:(none)", "/COCO");
+    type("OPEN\"O\",#1,\"F\"\n"); run_fields(400);                  // a file open on this drive
+    TEST_ASSERT_EQUAL_UINT8(1, lmem(0x0800));
+    g_cd_log[0] = 0;
+    type("CLS\nCD\"X\"\n"); run_fields(500);                      // an error closes the files first
+    SEES("?AO ERROR"); TEST_ASSERT_EQUAL_STRING("", g_cd_log);
+    TEST_ASSERT_EQUAL_UINT8(0, lmem(0x0800));
+    cd_check("CD\"X\"", "0:X", "OK");
+    TEST_ASSERT_FALSE(g_dc_active);
+    c3_set_traps(0, NULL);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_row_skip);
@@ -997,5 +1057,6 @@ int main(int, char **) {
     RUN_TEST(test_decb_routes);
     RUN_TEST(test_basic_commands);
     RUN_TEST(test_dir_command);
+    RUN_TEST(test_cd_command);
     return UNITY_END();
 }

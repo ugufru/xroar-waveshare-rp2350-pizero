@@ -139,6 +139,19 @@ What it taught us:
 - **Keep memory on the heap and give it back in `cancel`**: BREAK, an error or a
   reset can end a command at any ROM call **[T]**.
 
+## CD (PIZERO-365, 372)
+
+`src/text_command.h` runs any command that takes one optional string, so MKDIR and
+RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
+
+- **Never move a drive with files open on it.** Disk BASIC would write one disk's
+  FAT to another. Its count of open files is the first byte of its copy of the
+  drive's FAT, at `$0800` + 74 for each drive **[T]**.
+- **Any BASIC error closes the files first**, which can write to the disk and take a
+  second or more before the message shows **[T]**.
+- **The pretend floppy of a folder is built when Disk BASIC first asks for it**, not
+  by CD: it opens every file.
+
 ## Commands that are not about disks
 
 | Command | Does | State |

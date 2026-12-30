@@ -1188,6 +1188,12 @@ static uint32_t text_hash(const char *t) {
     return h;
 }
 
+// PIZERO-365: CD moves a drive for now, F12 for good. While CD has a drive
+// somewhere else, this is what drives.txt says of it: 'R' (locked) or ' ',
+// then the path. On the heap; NULL when the drive is where the file says.
+static char *g_drive_home[COCO_NDRIVE];
+static void home_forget(unsigned d) { free(g_drive_home[d]); g_drive_home[d] = nullptr; }
+
 static void drives_save(void) {
     if (g_drives_quiet) return;
     // PIZERO-324: the text on the heap, not the stack: the F12 list mounts,
@@ -1198,8 +1204,8 @@ static void drives_save(void) {
     int k = 0;
     for (unsigned d = 0; d < COCO_NDRIVE; d++)
         k += snprintf(text + k, cap - k, "%u%s = %s%s", d,
-                      (g_dsk_open[d] && g_dsk_wp(d)) ? " ro" : "",
-                      g_dsk_open[d] ? g_dsk_path[d] : "", tl_eol(g_drives_eol));
+                      (g_drive_home[d] ? g_drive_home[d][0] == 'R' : g_dsk_open[d] && g_dsk_wp(d)) ? " ro" : "",
+                      g_drive_home[d] ? g_drive_home[d] + 1 : g_dsk_open[d] ? g_dsk_path[d] : "", tl_eol(g_drives_eol));
     if (text_hash(text) != g_drives_saved_hash && coco_boot_save_text(DRIVES_PATH, text, (uint32_t)k)) {
         g_drives_saved_hash = text_hash(text);
         Serial.print("[dsk] drives saved\n");
@@ -1258,11 +1264,15 @@ static void eject_quiet(unsigned drive) {
 extern "C" void coco_boot_eject_drive(unsigned drive) {
     if (drive >= COCO_NDRIVE) return;
     eject_quiet(drive);
+    home_forget(drive);
     drives_save();
 }
 
 // PIZERO-290: a directory in a drive, read-only (PIZERO-292 is writing).
 // The drive is already empty. A trailing slash in drives.txt is dropped.
+// PIZERO-365: CD leaves the made-up disk (every file opened for its type)
+// until Disk BASIC first asks for it: dirv_read_sector refreshes then.
+static bool g_mount_lazy;
 static bool mount_dir(unsigned drive, const char *path) {
     g_dirv[drive] = (struct dirv *)malloc(sizeof(struct dirv));
     if (!g_dirv[drive]) {
@@ -1274,7 +1284,7 @@ static bool mount_dir(unsigned drive, const char *path) {
     size_t l = strlen(g_dsk_path[drive]);
     while (l > 1 && g_dsk_path[drive][l - 1] == '/' && g_dsk_path[drive][l - 2] != ':')
         g_dsk_path[drive][--l] = '\0';
-    if (!dirv_refresh(drive, true)) {
+    if (!g_mount_lazy && !dirv_refresh(drive, true)) {
         free(g_dirv[drive]);
         g_dirv[drive] = nullptr;
         g_dsk_path[drive][0] = '\0';
@@ -1296,6 +1306,7 @@ static bool path_is_dir(const char *path) {
 extern "C" bool coco_boot_mount_drive(unsigned drive, const char *path) {
     if (drive >= COCO_NDRIVE || !path) return false;
     eject_quiet(drive);
+    if (!g_drives_quiet) home_forget(drive);     // F12's choice is the one to keep
     if (strlen(path) >= sizeof g_dsk_path[drive]) { drives_save(); return false; }
     // Writable when the file allows it; a read-only file (its attribute set
     // on a PC, say) still mounts, and the FDC reports it write-protected.
@@ -1484,6 +1495,15 @@ extern "C" int coco_boot_rename_dsk(const char *old_path, const char *base,
         if (held[d]) eject_quiet(d);
     }
     FRESULT fr = f_rename(old_path, path);
+    for (unsigned d = 0; fr == FR_OK && d < COCO_NDRIVE; d++) {     // a drive CD has moved away from it
+        if (!g_drive_home[d] || strcmp(g_drive_home[d] + 1, old_path)) continue;
+        char *h = (char *)malloc(strlen(path) + 2);
+        if (!h) continue;
+        h[0] = g_drive_home[d][0];
+        strcpy(h + 1, path);
+        free(g_drive_home[d]);
+        g_drive_home[d] = h;
+    }
     const char *back = (fr == FR_OK) ? path : old_path;
     if (fr != FR_OK) Serial.printf("[dsk] rename %s -> %s failed (%d)\n", old_path, path, fr);
     else Serial.printf("[dsk] renamed %s -> %s\n", old_path, path);
@@ -1817,6 +1837,57 @@ extern "C" void HOT_FUNC(coco_boot_blit_vdg_pizero8)(uint8_t *fb, uint16_t *pal5
 extern "C" const uint8_t font_6847t1[];   // 128 glyphs x 12 rows
 extern "C" const uint8_t font_6847t2[];   // PIZERO-166: the card draws with ours
 
+// ---- CD (PIZERO-365, 372): go somewhere, by putting it in the drive ----
+
+// arg as typed. 0, or twice a BASIC error number with the drive as it was.
+extern "C" int coco_boot_cd(unsigned drive, const char *arg) {
+    if (drive >= COCO_NDRIVE) return BASIC_E_DN;
+    struct ws { char to[BRW_PATH_MAX], from[BRW_PATH_MAX]; FILINFO fi; } *w = (struct ws *)malloc(sizeof(struct ws));
+    if (!w) return BASIC_E_OM;
+    int e = 0;
+    const char *here = coco_boot_drive_path(drive);
+    snprintf(w->from, sizeof w->from, "%s", here ? here : "");
+    if (!brw_go(here, arg, w->to, sizeof w->to)) e = BASIC_E_NE;
+    else if (!brw_is_root(w->to)) {
+        FRESULT fr = f_stat(w->to, &w->fi);
+        if (fr == FR_NO_FILE || fr == FR_NO_PATH || fr == FR_INVALID_NAME) e = BASIC_E_NE;
+        else if (fr != FR_OK) e = BASIC_E_IO;
+        else {
+            // The card's own spelling, where it is the same length (it always is).
+            char *leaf = strrchr(w->to, '/') + 1;
+            if (strlen(leaf) == strlen(w->fi.fname)) strcpy(leaf, w->fi.fname);
+            if (!(w->fi.fattrib & AM_DIR)) {
+                if (dirc_kind_of_ext(w->to) != DIRC_DISK) e = BASIC_E_NE;      // a file, but not a place
+                for (unsigned d = 0; d < COCO_NDRIVE; d++)                     // one image, two drives: unsafe
+                    if (d != drive && g_dsk_open[d] && !strcasecmp(g_dsk_path[d], w->to)) e = BASIC_E_AO;
+            }
+        }
+    }
+    if (!e && strcasecmp(w->to, w->from)) {
+        if (!g_drive_home[drive]) {
+            char *h = (char *)malloc(strlen(w->from) + 2);
+            if (h) { h[0] = here && g_dsk_wp(drive) ? 'R' : ' '; strcpy(h + 1, w->from); g_drive_home[drive] = h; }
+            else e = BASIC_E_OM;
+        }
+        bool locked = here && g_dsk_wp(drive), quiet = g_drives_quiet;
+        g_drives_quiet = g_mount_lazy = true;
+        if (!e && !coco_boot_mount_drive(drive, w->to)) {
+            e = BASIC_E_IO;
+            if (w->from[0] && coco_boot_mount_drive(drive, w->from) && locked) coco_boot_set_drive_protected(drive, true);
+        }
+        // Back where F12 put it: with F12's lock.
+        const char *h = g_drive_home[drive], *now = coco_boot_drive_path(drive);
+        if (h && !strcasecmp(h + 1, now ? now : "")) {
+            if (h[0] == 'R') coco_boot_set_drive_protected(drive, true);
+            home_forget(drive);
+        }
+        g_drives_quiet = quiet;
+        g_mount_lazy = false;
+    }
+    free(w);
+    return e;
+}
+
 // ---- DIR's names (PIZERO-359, dir_command.h): the folder or disk in a drive ----
 
 struct dir_ctx {
@@ -1849,12 +1920,8 @@ static int dir_open(void *ctx, unsigned d, const char *arg, char *title, size_t 
     pattern[0] = 0;
     const char *base = arg[0] == '/' ? "0:/" : g_dsk_path[d];
     while (*arg == '/') arg++;
-    int n = arg[0] ? (brw_join(base, arg, k->path, sizeof k->path) ? 1 : -1)
-                   : snprintf(k->path, sizeof k->path, "%s", base);
-    if (n < 0) return BASIC_E_NE;
-    size_t len = strlen(k->path);
-    if (len > 3 && k->path[len - 1] == '/') k->path[len - 1] = 0;
-    if (arg[0] && (dirc_is_pattern(k->path) || f_stat(k->path, &k->fi) != FR_OK || !(k->fi.fattrib & AM_DIR))) {
+    if (!brw_go(base, arg, k->path, sizeof k->path)) return BASIC_E_NE;
+    if (!brw_is_root(k->path) && arg[0] && (dirc_is_pattern(k->path) || f_stat(k->path, &k->fi) != FR_OK || !(k->fi.fattrib & AM_DIR))) {
         const char *name = strrchr(k->path, '/') + 1;
         if (strlen(name) >= pattern_n) return BASIC_E_NE;
         strcpy(pattern, name);

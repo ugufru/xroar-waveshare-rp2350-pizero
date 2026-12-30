@@ -47,6 +47,31 @@ static inline bool brw_up(char *p) {
     return true;
 }
 
+// Where `arg` leads from `here` (PIZERO-365): "GAMES", "..", "../DSK", "/COCO",
+// with "." and doubled slashes dropped. ".." at the top stays there. A disk
+// image counts as a folder, so ".." from one is the folder it is in. False if
+// it does not fit.
+static inline bool brw_go(const char *here, const char *arg, char *out, size_t n) {
+    if (arg[0] == '/' || !here || !here[0]) here = BRW_ROOT;
+    if (strlen(here) >= n) return false;
+    strcpy(out, here);
+    while (*arg) {
+        size_t l = strcspn(arg, "/");
+        if (l == 2 && arg[0] == '.' && arg[1] == '.') brw_up(out);
+        else if (l && !(l == 1 && arg[0] == '.')) {
+            size_t k = strlen(out);
+            bool top = brw_is_root(out);
+            if (k + !top + l >= n) return false;
+            if (!top) out[k++] = '/';
+            memcpy(out + k, arg, l);
+            out[k + l] = '\0';
+        }
+        arg += l;
+        while (*arg == '/') arg++;
+    }
+    return true;
+}
+
 // A path for the screen: no "0:", and its end kept when it is too wide.
 static inline void brw_fit(const char *p, char *out, int width) {
     if (!strncmp(p, "0:", 2)) p += 2;

@@ -193,6 +193,13 @@ fitted is the plan; see [`docs/coco-zero-2-proposal.md`](docs/coco-zero-2-propos
 | Change the artifact colors (on, swapped, off), saved for the running game (CoCo 2) | **F8** | |
 | Volume up and down (0 to 15, saved), mute | the keyboard's **Volume Up**, **Volume Down** and **Mute** keys | |
 
+**Moving around the card from BASIC:** `CD"GAMES"` goes into a folder, `CD".."` goes up, `CD"/COCO/DSK"`
+goes straight there and `CD` says where you are. `CD"BACH.DSK"` goes into a disk the same way, and `CD".."`
+comes out again. Wherever you are is drive 0, so `DIR`, `LOAD` and `RUN` work there. It lasts until
+power-off: F12's choice of drives comes back then. `DIR` lists where you are, `DIR"*.BIN"` picks files, and
+`DIR"/COCO/BIN"` looks somewhere else without going. A folder can be read, not yet saved to. The setting is
+`basic_commands` in [`SETTINGS.md`](SETTINGS.md).
+
 **In BASIC:** Caps Lock switches upper and lower case, Home is CLEAR, Esc is BREAK, and Backspace
 deletes. The CoCo's keyboard has no way to type `{ } | ~` or a backtick, so those keys do
 nothing. The screen can still show them: `PRINT CHR$(123)` prints `{` with the default 6847t2 font.

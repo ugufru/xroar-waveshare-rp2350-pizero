@@ -202,6 +202,9 @@ struct coco_rom_status {
 };
 const struct coco_rom_status *coco_boot_rom_status(void);
 
+// PIZERO-365: CD. The drive goes there until power-off (drives.txt keeps F12's
+// choice). 0, or twice a BASIC error number with the drive left as it was.
+int coco_boot_cd(unsigned drive, const char *arg);
 // PIZERO-359: where DIR's names come from (dir_command.h), and the size of the
 // memory it wants as its context.
 struct dirc_src;

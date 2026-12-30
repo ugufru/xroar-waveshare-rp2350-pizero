@@ -62,7 +62,7 @@ static int basic_word_match(const struct basic_word *words, int n, Peek peek, ui
 #define BASIC_R_DELAY  0xA7D3       // 8 cycles times X
 #define BASIC_R_ERROR  0xAC46       // B = twice the error number
 
-enum { BASIC_E_SN = 0x02, BASIC_E_OM = 0x0C, BASIC_E_DN = 0x26, BASIC_E_IO = 0x28, BASIC_E_NE = 0x34 };
+enum { BASIC_E_SN = 0x02, BASIC_E_OM = 0x0C, BASIC_E_AO = 0x24, BASIC_E_DN = 0x26, BASIC_E_IO = 0x28, BASIC_E_NE = 0x34 };
 
 struct basic_ctx {
     uint8_t (*peek)(uint16_t a);
@@ -72,8 +72,9 @@ struct basic_ctx {
 };
 
 // What start and step say. LEAVE (start only) gives the statement to the ROM;
-// HOLD stops the 6809 until a reset; RUN means the registers are set up.
-enum { BASIC_LEAVE = 0, BASIC_RUN, BASIC_HOLD };
+// HOLD stops the 6809 until a reset; RUN goes on to the first step; ERROR is
+// after basic_error, with nothing begun.
+enum { BASIC_LEAVE = 0, BASIC_RUN, BASIC_HOLD, BASIC_ERROR };
 
 struct basic_commands {
     const struct basic_word *words;
@@ -121,6 +122,7 @@ static inline int basic_landed(const struct basic_commands *k, bool on, bool *ac
     c->poke(BASIC_CHARAD, (uint8_t)(args >> 8));
     c->poke(BASIC_CHARAD + 1, (uint8_t)args);
     int r = k->start(id, c);
+    if (r == BASIC_ERROR) return BASIC_RUN;         // the registers are set up for it
     if (r == BASIC_RUN) *active = k->step(c);
     else if (r == BASIC_LEAVE) {
         c->poke(BASIC_CHARAD, (uint8_t)(at >> 8));

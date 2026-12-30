@@ -139,7 +139,8 @@ stops being the way BASIC reads folders as the commands above arrive.
 
 1. **PIZERO-349**: the traps on the board. Done. **PIZERO-370** (Tab) and **371**
    (last line back) do not use them and can come at any time.
-2. **PIZERO-365** `CD` and **PIZERO-359** `DIR`: read-only, and seen at once.
+2. **PIZERO-365** `CD` and **PIZERO-359** `DIR`: built, with going into a `.DSK`
+   (**PIZERO-372**).
 3. **PIZERO-364** names, with **PIZERO-350** `LOAD` and **351** `LOADM`.
 4. **PIZERO-372** going into a `.DSK`, and **PIZERO-369** `RUN` anything.
 5. **PIZERO-352** `SAVE` and **353** `SAVEM`.
