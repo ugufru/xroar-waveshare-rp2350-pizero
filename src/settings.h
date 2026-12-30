@@ -32,6 +32,7 @@
 //   font              = classic | 6847t1 | 6847t2   text font set (6847t2 default)
 //   lowercase         = on | off              6847t2: true lower case always
 //   key_repeat        = on | off              USB keyboard auto-repeat
+//   basic_commands    = on | off              PIZERO-349: our own BASIC commands (RESTART)
 //   key_repeat_delay  = 100-2000              milliseconds before it starts
 //   key_repeat_rate   = 1-30                  repeats a second (12 at most in effect)
 //   dpad              = joystick | arrows     D-pad moves the stick, or presses arrows
@@ -104,6 +105,7 @@ struct coco_settings {
     uint8_t font;                     // PIZERO-166: FONT_*
     bool    lowercase;                // PIZERO-166: 6847t2 holds true lower case on
     bool    key_repeat;               // PIZERO-167: USB keyboard auto-repeat
+    bool    basic_commands;           // PIZERO-349: our own BASIC commands
     uint16_t key_repeat_delay;        // ms
     uint8_t key_repeat_rate;          // per second
     struct pad_map pad;               // PIZERO-164: what each pad button does
@@ -147,6 +149,7 @@ static inline void settings_profile(struct coco_settings *s, uint8_t machine) {
     s->font = zero ? FONT_6847T2 : FONT_CLASSIC;
     s->lowercase = zero;
     s->key_repeat = zero;
+    s->basic_commands = zero;         // PIZERO-349: a stock BASIC has none
     s->sound_all = zero;
     s->joystick_quiet = zero;
     s->orchestra90 = zero;
@@ -170,6 +173,7 @@ static inline void settings_defaults(struct coco_settings *s) {
     s->font = FONT_6847T2;
     s->lowercase = true;              // improvements are on by default
     s->key_repeat = true;
+    s->basic_commands = true;
     s->key_repeat_delay = 500;
     s->key_repeat_rate = 10;
     s->orchestra90 = true;            // PIZERO-148
@@ -294,6 +298,7 @@ static inline int settings_parse_line(struct coco_settings *s, const char *line,
     else if (!strcmp(name, "joystick_swap"))     { if (!settings_bool(v, &b)) return SET_BAD_VALUE; s->joystick_swap = b; }
     else if (!strcmp(name, "lowercase"))         { if (!settings_bool(v, &b)) return SET_BAD_VALUE; s->lowercase = b; }
     else if (!strcmp(name, "key_repeat"))        { if (!settings_bool(v, &b)) return SET_BAD_VALUE; s->key_repeat = b; }
+    else if (!strcmp(name, "basic_commands"))    { if (!settings_bool(v, &b)) return SET_BAD_VALUE; s->basic_commands = b; }
     else if (!strcmp(name, "key_repeat_delay")) {
         char *end; long n = strtol(v, &end, 10);
         if (*end || n < 100 || n > 2000) return SET_BAD_VALUE;
@@ -508,6 +513,7 @@ static inline int settings_template(char *out, size_t n) {
         "# font = %s\n"
         "# lowercase = %s\n"
         "# key_repeat = %s\n"
+        "# basic_commands = %s\n"
         "# sound_sources = %s\n"
         "# joystick_quiet = %s\n"
         "symphony12_stereo = %s\n"
@@ -532,7 +538,7 @@ static inline int settings_template(char *out, size_t n) {
         d.orchestra90 ? "on" : "off", d.midi_pak ? "on" : "off",
         d.gime_palette ? "on" : "off", d.gime_timer ? "on" : "off",
         d.font == FONT_CLASSIC ? "classic" : d.font == FONT_6847T1 ? "6847t1" : "6847t2",
-        d.lowercase ? "on" : "off", d.key_repeat ? "on" : "off",
+        d.lowercase ? "on" : "off", d.key_repeat ? "on" : "off", d.basic_commands ? "on" : "off",
         d.sound_all ? "all" : "switched", d.joystick_quiet ? "on" : "off",
         d.symphony12_stereo ? "on" : "off", d.usb_audio ? "on" : "off", (int)d.usb_audio_db, d.volume, (unsigned)d.lowpass_hz,
         d.artifact == ART_OFF ? "off" : d.artifact == ART_SWAPPED ? "swapped" : "on",

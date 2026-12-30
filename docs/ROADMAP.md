@@ -270,23 +270,20 @@ the methods are [`basic-commands.md`](basic-commands.md) and
 [`disk-systems.md`](disk-systems.md).
 
 Done: writable `.DSK` drives (`PIZERO-66`), file rules (`289`), read-only folder
-drives (`290`), F12's drives and card browser (`293`).
+drives (`290`), F12's drives and card browser (`293`), stepping in at ROM addresses on
+the board (`349`: about 0.1 ms a frame) and the first command on it, RESTART (`374`).
 
 In order:
 
-1. `PIZERO-349`: measure the step-ins on the board, then build them. The gate.
-2. `365` CD and `359` DIR.
-3. `364` names, with `350` LOAD and `351` LOADM.
-4. `372` going into a `.DSK`, and `369` RUN anything.
-5. `352` SAVE and `353` SAVEM.
-6. `356` KILL, `357` RENAME, `358` COPY, `366` MKDIR and RMDIR.
-7. `354` sequential and `355` record files.
-8. `373` start in a folder, `367` MOUNT, `361` and `360` the leftovers.
+1. `365` CD and `359` DIR.
+2. `364` names, with `350` LOAD and `351` LOADM.
+3. `372` going into a `.DSK`, and `369` RUN anything.
+4. `352` SAVE and `353` SAVEM.
+5. `356` KILL, `357` RENAME, `358` COPY, `366` MKDIR and RMDIR.
+6. `354` sequential and `355` record files.
+7. `373` start in a folder, `367` MOUNT, `361` and `360` the leftovers.
 
-Other commands by the same method, not about storage: `374` RESTART, a good first
-one to build after 349.
-
-Not waiting on 349: `370` Tab completes file names, `371` brings back the last
+Separate from the commands: `370` Tab completes file names, `371` brings back the last
 line, `347` (folder drives on a CoCo 2, and a stack-depth question).
 
 Low priority, any order: `297` (unpack and pack a `.DSK`), `299` (boot flag), `300`

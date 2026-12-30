@@ -1691,6 +1691,11 @@ static const char *on_file_saved(const char *path) {
     return is_game_settings(path) ? TEK_MSG_GAME : nullptr;   // nullptr: TEK_MSG_SAVED
 }
 
+// PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
+enum { BW_RESTART = 1 };
+static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART } };
+static bool basic_command(int id);
+
 // PIZERO-145: put every setting into effect. Called at boot and again
 // whenever settings.txt is re-read (the on-screen editor, PIZERO-146).
 static void settings_apply(void) {
@@ -1712,10 +1717,12 @@ static void settings_apply(void) {
     coco_machine_set_gime_timer(st->gime_timer);
     coco_machine_set_font(st->font);          // PIZERO-166
     coco_machine_set_lowercase(st->lowercase);
+    coco_machine_set_commands(k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0],
+                              st->basic_commands ? basic_command : nullptr);   // PIZERO-349
     coco_machine_palette_set_default(st->color_set ? st->color : nullptr, st->color_set);
     dvi_sio_tmds_encode = st->video_hw_encode;   // PIZERO-175: from the next scanline
     Serial.printf("[settings] machine=%s sn76489=%s coco_psg=%s symphony12=%s orchestra90=%s midi_pak=%s usb_audio=%s/%ddB sound_sources=%s joystick_quiet=%s volume=%u audio_lowpass=%u artifact_colors=%s gime_palette=%s gime_timer=%s "
-                  "autorun=%s reset_button=%s serial_keyboard=%s joystick_swap=%s font=%s lowercase=%s key_repeat=%s/%ums/%u video_encoder=%s soak_log=%s colors_overridden=%04x\r\n",
+                  "autorun=%s reset_button=%s serial_keyboard=%s joystick_swap=%s font=%s lowercase=%s key_repeat=%s/%ums/%u basic_commands=%s video_encoder=%s soak_log=%s colors_overridden=%04x\r\n",
                   SETTINGS_MACHINE_NAMES[st->machine], st->sn76489 ? "on" : "off",
                   st->coco_psg ? "on" : "off", st->symphony12 ? (st->symphony12_stereo ? "stereo" : "mono") : "off", st->orchestra90 ? "on" : "off", st->midi_pak ? "on" : "off", st->usb_audio ? "on" : "off", (int)st->usb_audio_db,
                   st->sound_all ? "all" : "switched", st->joystick_quiet ? "on" : "off", st->volume, (unsigned)st->lowpass_hz,
@@ -1727,6 +1734,7 @@ static void settings_apply(void) {
                   st->lowercase ? "on" : "off",
                   st->key_repeat ? "on" : "off", (unsigned)st->key_repeat_delay,
                   (unsigned)st->key_repeat_rate,
+                  st->basic_commands ? "on" : "off",
                   st->video_hw_encode ? "hardware" : "software", st->soak_log ? "on" : "off",
                   (unsigned)st->color_set);
 }
@@ -1930,10 +1938,6 @@ static bool disk_run_command(char *out, size_t out_sz) {
     }
     return false;
 }
-
-// PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1 };
-static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART } };
 
 static bool basic_command(int id) {
     if (id != BW_RESTART) return false;
@@ -2908,7 +2912,6 @@ void setup() {
     }
 #endif // AUDIO_WAV_DUMP && !AUDIO_WAV_DUMP_BOOT
     disk_overlay_init(present_card, overlay_launch_request);   // PIZERO-81: F12 overlay
-    coco_machine_set_commands(k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_command);
     disk_overlay_set_info(info_lines);                         // PIZERO-156: F1 INFO
     text_editor_init(present_card, on_file_saved);             // PIZERO-146
     g_kt.coco3 = coco_machine_is_coco3();       // PIZERO-215: CTRL, ALT, F1, F2

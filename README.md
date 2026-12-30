@@ -188,7 +188,7 @@ fitted is the plan; see [`docs/coco-zero-2-proposal.md`](docs/coco-zero-2-propos
 | Lock the highlighted drive read-only (and unlock it) | **W** | |
 | In the card browser: make a new blank, formatted disk in this folder (type its name, then Enter) | **N** | |
 | In the card browser: rename the highlighted disk | **R** | |
-| Reboot the CoCo into Disk BASIC with the drives as they are; with `autorun = on`, drive 0's first program starts. With no screen open it asks first: **Ctrl-Esc** again reboots, **ESC** goes back | **Ctrl-Esc** | **Start**, with a screen open |
+| Reboot the CoCo into Disk BASIC with the drives as they are; with `autorun = on`, drive 0's first program starts. With no screen open it asks first: **Ctrl-Esc** again reboots, **ESC** goes back. Typing `RESTART` in BASIC does it without asking | **Ctrl-Esc** | **Start**, with a screen open |
 | Save a screenshot | **Print Screen** | **M** (GameSir pads) |
 | Change the artifact colors (on, swapped, off), saved for the running game (CoCo 2) | **F8** | |
 | Volume up and down (0 to 15, saved), mute | the keyboard's **Volume Up**, **Volume Down** and **Mute** keys | |

@@ -101,12 +101,12 @@ Two kinds of step-in, both with the ROMs as they are:
    parser at `$C938`, is where long names and paths come in, so **names are part of
    the first version**, not added to an 8.3 one later.
 
-**The question that decides everything: speed.** Neither has run on the board. The
-host checks before every instruction, which the board cannot afford. Measuring the
-cheaper ways is the first job (PIZERO-349). If none is cheap enough this design has
-to change, so nothing else that needs it should be built before then.
+**Speed was the question that decided everything, and it is settled** (PIZERO-349,
+2026-12-30). The CPU core checks only where a jump, call or return lands, which costs
+about 0.1 ms of a 16.7 ms frame on the board. The first way runs there, with one
+command (RESTART). The second is still proven only on the host.
 
-**Memory** is the other limit. A CoCo 3 leaves about 9.7 KB of heap, and each open
+**Memory** is the other limit. A CoCo 3 leaves about 25 KB of heap (2026-12-30), and each open
 file needs a buffer from it, so how many can be open at once has to be measured.
 
 ## The orphans
@@ -137,8 +137,8 @@ stops being the way BASIC reads folders as the commands above arrive.
 
 ## Order of work
 
-1. **PIZERO-349**: measure the traps on the board. Everything below waits on it,
-   except **PIZERO-370** (Tab) and **371** (last line back), which do not use traps.
+1. **PIZERO-349**: the traps on the board. Done. **PIZERO-370** (Tab) and **371**
+   (last line back) do not use them and can come at any time.
 2. **PIZERO-365** `CD` and **PIZERO-359** `DIR`: read-only, and seen at once.
 3. **PIZERO-364** names, with **PIZERO-350** `LOAD` and **351** `LOADM`.
 4. **PIZERO-372** going into a `.DSK`, and **PIZERO-369** `RUN` anything.

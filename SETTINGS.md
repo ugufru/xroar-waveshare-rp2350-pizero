@@ -77,6 +77,7 @@ machine           = cocozero
 # font            = 6847t2
 # lowercase       = on
 # key_repeat      = on
+# basic_commands  = on
 # sound_sources   = all
 # joystick_quiet  = on
 symphony12_stereo = on
@@ -107,7 +108,7 @@ pad_r3            = none
 
 That file sets every setting to its default, so it behaves exactly like
 having no file at all. Change the lines you care about and delete the rest.
-The eight commented lines are the ones the machine decides. Leave them
+The commented lines are the ones the machine decides. Leave them
 commented unless you want that value on every machine: `sn76489 = on`
 uncommented would also give the stock CoCo 2 and CoCo 3 the sound chip.
 
@@ -148,6 +149,7 @@ and `joystick_quiet` route them, are in [`docs/sound.md`](docs/sound.md).
 | `key_repeat` | `on` / `off` | machine | Auto-repeat for a key held on the USB-C keyboard, which Color BASIC does not do itself, so it is on for the CoCo Zero and off for the stock CoCo 2 and CoCo 3. The newest key held repeats; BREAK never does. Games that read held keys directly may see a key flicker; put `key_repeat = off` in such a game's own settings file. |
 | `soak_log` | `on` / `off` | `off` | Writes the board's once-a-second telemetry to `/coco/log/soak-NNN.txt` once a minute, timestamped, so a soak test runs from a power supply with no computer attached. One file per power-on. Read it with `scripts/soak.py analyse`. See docs/BUILD.md. |
 | `debug` | `on` / `off` | `off` | For working on the firmware. On, each boot waits up to 4 s for a computer to open the USB serial port, so a serial monitor sees the whole boot (the reset reason, a watchdog post-mortem, the `[mem]` lines), and adds a line of boot times to `/coco/log/boottime.txt` (see `docs/measurements/boot-times.md`). Off, the board boots at once: about 1.2 s to the BASIC prompt instead of 5.4 s with no computer attached. The boot-times line is printed on serial either way, and again when a monitor opens the port later. It applies from the next boot. |
+| `basic_commands` | `on` / `off` | machine | The CoCo Zero's own BASIC commands, typed or in a program. So far there is one: `RESTART` reboots the CoCo at once, with the drives as they are, like **Ctrl-Esc** without the question. The BASIC ROM is not changed. `off` leaves BASIC as it was. |
 | `key_repeat_delay` | `100`-`2000` | `500` | Milliseconds a key is held before it starts repeating. |
 | `key_repeat_rate` | `1`-`30` | `10` | Repeats a second. Above 12 it is held to 12, so BASIC sees every press. |
 | `video_encoder` | `hardware` / `software` | `hardware` | How the picture is encoded for the display. `hardware` uses the encoder built into the RP2350 chip, which takes half the time. `software` is the older method, kept in case a display shows a problem with `hardware`. The picture should look the same either way. The INFO page (F12, then Left) shows which one is in use. **No effect at present:** since the 640-wide picture (PIZERO-134, 135) both machines always use the hardware encoder (PIZERO-240). |

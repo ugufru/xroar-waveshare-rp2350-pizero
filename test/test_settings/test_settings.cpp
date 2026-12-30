@@ -66,6 +66,7 @@ static void test_every_setting(void) {
     TEST_ASSERT_EQUAL_INT(SET_BAD_VALUE, line("font = comic"));
     TEST_ASSERT_EQUAL_INT(SET_OK, line("lowercase = off")); TEST_ASSERT_FALSE(s.lowercase);
     TEST_ASSERT_EQUAL_INT(SET_OK, line("key_repeat = off")); TEST_ASSERT_FALSE(s.key_repeat);
+    TEST_ASSERT_EQUAL_INT(SET_OK, line("basic_commands = off")); TEST_ASSERT_FALSE(s.basic_commands);
     TEST_ASSERT_EQUAL_INT(SET_OK, line("key_repeat_delay = 250")); TEST_ASSERT_EQUAL_UINT16(250, s.key_repeat_delay);
     TEST_ASSERT_EQUAL_INT(SET_BAD_VALUE, line("key_repeat_delay = 50"));
     TEST_ASSERT_EQUAL_INT(SET_OK, line("key_repeat_rate = 5")); TEST_ASSERT_EQUAL_UINT8(5, s.key_repeat_rate);
@@ -275,6 +276,7 @@ static void test_machine_profiles(void) {
         TEST_ASSERT_EQUAL_UINT8(zero ? FONT_6847T2 : FONT_CLASSIC, s.font);
         TEST_ASSERT_EQUAL(zero, s.lowercase);
         TEST_ASSERT_EQUAL(zero, s.key_repeat);
+        TEST_ASSERT_EQUAL(zero, s.basic_commands);      // PIZERO-349
         TEST_ASSERT_EQUAL(zero, s.coco_psg);            // PIZERO-149
         TEST_ASSERT_EQUAL(zero, s.symphony12);
         TEST_ASSERT_TRUE(s.symphony12_stereo);          // PIZERO-250: the card's, any machine

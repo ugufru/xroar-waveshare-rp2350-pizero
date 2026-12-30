@@ -5,7 +5,9 @@ changing a ROM. A working reference: add what you learn, and say how you know.
 
 **Status, 2026-12-29:** proven on the host, on a CoCo 3 with the real
 `coco3.rom` and `disk11.rom`: `test_basic_commands` in `test/test_coco3_boot`
-(PIZERO-362). The `pizero_traps` build has the mechanism and RESTART, run on the board as both machines; the product build has neither yet. Marks below: **[T]** a test
+(PIZERO-362). The product build has
+the mechanism and RESTART (`basic_commands` in settings.txt turns them off), run on
+the board as both machines. Marks below: **[T]** a test
 checks it, **[R]** read in the ROM, **[?]** not tried.
 
 ## The method
@@ -91,7 +93,7 @@ instructions were such landings **[T]**.
 Measured on the board, 2026-12-30, `cpu=` in the `[run]` line, mean
 microseconds of a 16,667 us frame, looking for one word (RESTART):
 
-| | Product | `pizero_traps` |
+| | Without | With |
 |---|---|---|
 | CoCo 2, at the prompt | 5600 | 5545 |
 | CoCo 2, a BASIC loop of GOSUBs | 5599 | 5662 |
@@ -99,7 +101,9 @@ microseconds of a 16,667 us frame, looking for one word (RESTART):
 | CoCo 3, the same loop | 7326 | 7420 |
 
 At most 0.1 ms a frame, and that is BASIC at its busiest. More words will add to
-the loop's figure. Heavy machine-code games were not compared **[?]**.
+the loop's figure. A CoCo 3
+machine-code game (101 Ants) took 0.1 ms more as well: about 12.15 against
+12.25 ms, at 60 fps.
 
 **What it cannot see: code that runs on into an address without a jump.**
 `$ADC6` is only ever jumped to, and all 59 arrivals were caught **[T]**. Six
@@ -122,4 +126,4 @@ way, and why, is in [`directory-drives-proposal.md`](directory-drives-proposal.m
 
 | Command | Does | State |
 | --- | --- | --- |
-| `RESTART` | Reboots the CoCo at once, with the drives as they are: Ctrl-Esc without the question (PIZERO-374) | The word is recognised **[T]**; it reboots on the board, from the prompt and from a program, in `pizero_traps` |
+| `RESTART` | Reboots the CoCo at once, with the drives as they are: Ctrl-Esc without the question (PIZERO-374) | The word is recognised **[T]**; it reboots on the board, from the prompt and from a program |

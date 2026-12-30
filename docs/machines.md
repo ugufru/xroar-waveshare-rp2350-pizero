@@ -54,7 +54,7 @@ machines turn on one list of settings, and the two stock machines leave all of t
 
 ```
 sn76489  coco_psg  symphony12  orchestra90  midi_pak
-sound_sources = all  joystick_quiet  key_repeat
+sound_sources = all  joystick_quiet  key_repeat  basic_commands
 gime_palette  gime_timer  font = 6847t2  lowercase      (these four change the CoCo 2 only)
 ```
 
