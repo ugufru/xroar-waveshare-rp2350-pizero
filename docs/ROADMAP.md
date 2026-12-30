@@ -274,7 +274,7 @@ Done: writable `.DSK` drives (`PIZERO-66`), file rules (`289`), the made-up flop
 (`290`), F12's drives and card browser (`293`), stepping in at ROM addresses (`349`:
 about 0.1 ms a frame), RESTART (`374`), CD (`365`, `372`), DIR (`359`), names, LOAD and
 LOADM (`364`, `350`, `351`), SAVE and SAVEM (`352`, `353`), KILL, RENAME and COPY
-(`356` to `358`), MKDIR and RMDIR (`366`), RUN anything (`369`) and EDIT (`378` to `380`).
+(`356` to `358`), MKDIR and RMDIR (`366`), RUN anything (`369`), INFO (`385`) and EDIT (`378` to `380`).
 
 Next, in order:
 

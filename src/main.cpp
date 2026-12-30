@@ -126,6 +126,8 @@ extern "C" {
 #include "copy_command.h"      // PIZERO-357, 358
 #include "folder_command.h"    // PIZERO-366
 #include "run_command.h"       // PIZERO-369
+#include "info_command.h"      // PIZERO-385
+#include "hw_config.h"         // the SD card's own identity, for INFO
 #include "rsdos_file.h"        // PIZERO-380
 #include "drive_browse.h"
 #include "dsk_catalog.h"   // PIZERO-81a
@@ -1345,6 +1347,10 @@ static void audio_encode_frame(void) {
 enum { WP_NONE = 0, WP_SETUP, WP_LOOP, WP_USB, WP_KBD, WP_EMU, WP_RENDER, WP_BLIT, WP_AUDIO, WP_PACE,
        WP_TELEM, WP_SOAKLOG, WP_LAST = WP_SOAKLOG };
 static bool g_run_button_reset = false;    // PIZERO-116: this boot came from RUN
+static char g_cart_leaf[32];                      // PIZERO-385: the ROM or cartridge plugged in, for INFO
+static void cart_out(void) { coco_machine_install_cart(nullptr); g_cart_leaf[0] = '\0'; }
+static uint32_t g_last_fps, g_late_total;  // PIZERO-385: for INFO: the last whole second, and since the restart
+static int32_t  g_last_slack;
 static uint32_t g_freeze_count = 0;        // persistent across reboots (from scratch[3])
 static char g_wd_post_text[400];           // PIZERO-227: the last freeze's post-mortem, for the soak log
 static uint32_t g_last_freeze_phase = WP_NONE;
@@ -1499,7 +1505,7 @@ static bool machine_rebuild(bool coco3) {
     coco_boot_flush_drives();                      // a written disk reaches the card first
     g_machine_running = false;
     g_audio_paused = true;
-    coco_machine_install_cart(nullptr);
+    cart_out();
     release_big_cart();
     release_small_cart();
     coco_machine_shutdown();
@@ -1700,11 +1706,11 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL, BW_RENAME, BW_COPY, BW_MKDIR, BW_RMDIR, BW_RUN };
+enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL, BW_RENAME, BW_COPY, BW_MKDIR, BW_RMDIR, BW_RUN, BW_INFO };
 static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD },
     { "\xB6", BW_EDIT }, { "\xD2", BW_KILL },
     { "\xD6", BW_RENAME }, { "\xDE", BW_COPY }, { "MKDIR", BW_MKDIR }, { "RMDIR", BW_RMDIR },
-    { "\x8E", BW_RUN } };
+    { "\x8E", BW_RUN }, { "INFO", BW_INFO } };
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
@@ -1846,12 +1852,20 @@ static void release_big_cart(void) {
     g_cart_big_lent = false;
 }
 
+static bool install_cart_image(const char *path);
 static bool install_cart_file(const char *path) {
+    if (!install_cart_image(path)) return false;
+    snprintf(g_cart_leaf, sizeof g_cart_leaf, "%s", brw_leaf(path));
+    char *dot = strrchr(g_cart_leaf, '.');
+    if (dot) *dot = '\0';
+    return true;
+}
+static bool install_cart_image(const char *path) {
     FILINFO fi;
     if (f_stat(path, &fi) != FR_OK) return false;
     uint32_t n = (uint32_t)fi.fsize;
     if (cart_is_banked_size(n)) {
-        coco_machine_install_cart(nullptr);
+        cart_out();
         release_big_cart();
         release_small_cart();
         uint32_t room = 0;
@@ -1873,7 +1887,7 @@ static bool install_cart_file(const char *path) {
     uint32_t len = 0;
     if (!cat_cart_size_ok((unsigned long)n, COCO_CART_MAX))      // the old cart stays in
         return coco_boot_load_cart_path(path, nullptr, COCO_CART_MAX, &len);   // says why
-    coco_machine_install_cart(nullptr);   // unplugged before its memory goes
+    cart_out();   // unplugged before its memory goes
     release_small_cart();
     uint8_t *img = (uint8_t *)malloc(n);
     if (!img) {
@@ -2092,6 +2106,14 @@ static int run_first(struct basic_ctx *c, const char *arg, const char *, char *r
     return run_run(&k_run_env, c, arg, reply, n);
 }
 
+// PIZERO-385: INFO.
+static struct info *g_inf;                       // while an INFO is going
+static void info_machine(char *out, size_t n);    // beside info_lines, at the end of this file
+static const struct info_env k_info_env = { &coco_boot_copy, coco_boot_stat, coco_boot_folders.holds, coco_boot_drive_path, info_machine };
+static int info_first(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
+    return info_run(g_inf, c, IS_COCO3(), arg, reply, n);
+}
+
 static int basic_start(int id, struct basic_ctx *c) {
     if (g_rom_next) { g_rom_next = false; return BASIC_LEAVE; }
     if (id == BW_EDIT && !txtc_edit_is_ours(c)) return BASIC_LEAVE;
@@ -2108,7 +2130,12 @@ static int basic_start(int id, struct basic_ctx *c) {
         if (r) return BASIC_LEAVE;
     }
     if (id == BW_RUN || id == BW_CD || id == BW_EDIT || id == BW_KILL || id == BW_RENAME || id == BW_COPY
-        || id == BW_MKDIR || id == BW_RMDIR) {
+        || id == BW_MKDIR || id == BW_RMDIR || id == BW_INFO) {
+        if (id == BW_INFO) {
+            g_inf = (struct info *)calloc(1, sizeof *g_inf);
+            if (!g_inf) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
+            g_inf->env = &k_info_env;
+        }
         if (id == BW_COPY) {
             g_copy = (struct copy *)calloc(1, sizeof *g_copy);
             if (!g_copy) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
@@ -2118,7 +2145,8 @@ static int basic_start(int id, struct basic_ctx *c) {
         if (!g_txtc) { basic_cancel(); basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
         txtc_begin(g_txtc, id == BW_CD ? cd_run : id == BW_EDIT ? edit_run : id == BW_KILL ? kill_first
                            : id == BW_COPY ? copy_first : id == BW_MKDIR ? mkdir_first
-                           : id == BW_RMDIR ? rmdir_first : id == BW_RUN ? run_first : rename_first);
+                           : id == BW_RMDIR ? rmdir_first : id == BW_RUN ? run_first
+                           : id == BW_INFO ? info_first : rename_first);
         g_txtc->tail = id == BW_RUN;
         g_txtc->yes = id == BW_COPY ? copy_first : kill_yes;
         g_txtc->two = id == BW_COPY || id == BW_RENAME;
@@ -2139,6 +2167,9 @@ static void basic_cancel(void) {
     if (g_dirc) dirc_close(g_dirc);
     free(g_dirc);
     free(g_txtc);
+    if (g_inf) info_end(g_inf);
+    free(g_inf);
+    g_inf = nullptr;
     if (g_copy) copy_abort(g_copy);
     free(g_copy);
     g_copy = nullptr;
@@ -2201,7 +2232,7 @@ static void perform_launch(void) {
         break;
     }
     case CAT_BIN:
-        coco_machine_install_cart(nullptr);
+        cart_out();
         release_small_cart();                     // PIZERO-271
         release_big_cart();
         settings_for_game(g_launch_path);         // PIZERO-154
@@ -3473,6 +3504,7 @@ void loop() {
                       (unsigned long)g_bad_fps, (unsigned long)g_tele_dropped,
                       (long)s_slack, (unsigned long)s_late,
                       (unsigned long)s_cmax, (unsigned long)s_wmax);
+        g_last_fps = (uint32_t)frames; g_last_slack = (int32_t)s_slack; g_late_total += s_late;
         s_slack = INT32_MAX;
         s_late = 0;
         s_cmax = s_wmax = 0;
@@ -3975,6 +4007,74 @@ void tuh_hid_report_received_cb(uint8_t daddr, uint8_t idx,
 
 } // extern "C"
 
+static const char *machine_name(void) {
+    static const char *const m[MACH_N] = { "COCO ZERO", "COCO 2", "COCO 3", "COCO 2+" };
+    uint8_t k = g_settings.machine < MACH_N ? g_settings.machine : MACH_COCOZERO;
+    if (settings_is_coco3(&g_settings) && !IS_COCO3()) return k == MACH_COCOZERO ? "COCO 2+" : "COCO 2";
+    return m[k];
+}
+
+// PIZERO-385: what INFO says by itself. 31 characters a line at most, so that
+// none wraps on a CoCo 2; info_command.h makes it upper case.
+static void info_machine(char *out, size_t n) {
+    size_t o = 0;
+    out[0] = '\0';
+#define SAY(...) do { if (o < n) o += (size_t)snprintf(out + o, n - o, __VA_ARGS__); } while (0)
+    SAY("%s, %sK\r", machine_name(), IS_COCO3() ? "128" : "64");
+    SAY("FIRMWARE %s\rBUILT    %s\r\r", FW_VERSION, FW_DATE);
+    char id[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
+    pico_get_unique_board_id_string(id, sizeof id);
+    uint32_t chip = *((volatile uint32_t *)(SYSINFO_BASE + SYSINFO_CHIP_ID_OFFSET));
+    SAY("BOARD    %s\r", id);
+    SAY("CHIP     RP2350B REV %lu, %lu MHZ\r", (unsigned long)((chip & SYSINFO_CHIP_ID_REVISION_BITS) >> SYSINFO_CHIP_ID_REVISION_LSB),
+        (unsigned long)(clock_get_hz(clk_sys) / 1000000u));
+    SAY("FLASH    %lu MB\r", (unsigned long)(PICO_FLASH_SIZE_BYTES / 1048576u));
+    SAY("MEMORY   %d KB FREE\r\r", rp2040.getFreeHeap() / 1024);
+    // What is plugged in: nothing, Disk BASIC's ROM or a cartridge.
+    const struct coco_rom_status *r = coco_boot_rom_status();
+    const char *in = g_cart_leaf;
+    bool disk = !strcasecmp(in, "disk11");
+    SAY("ROMS     %s%s%s\r", IS_COCO3() ? "COCO3" : "BAS12", !IS_COCO3() && r->ecb_bytes == 8192 ? " EXTBAS11" : "", disk ? " DISK11" : "");
+    if (in[0] && !disk) SAY("CART     %.22s\r", in);
+    // How much of a frame's time the slowest one of the last second took.
+    SAY("SPEED    %lu FPS, %ld%% BUSY\r", (unsigned long)g_last_fps, (long)(FRAME_PERIOD_US - g_last_slack) * 100 / FRAME_PERIOD_US);
+    SAY("LATE     %lu FRAME%s\r", (unsigned long)g_late_total, g_late_total == 1 ? "" : "S");
+    SAY("FREEZES  %lu\r\r", (unsigned long)g_freeze_count);
+    Serial.printf("[info] rom=%s fps=%lu slack=%ld late=%lu freezes=%lu\r\n", in, (unsigned long)g_last_fps, (long)g_last_slack,
+                  (unsigned long)g_late_total, (unsigned long)g_freeze_count);
+    char card[96];
+    info_card_id(sd_get_by_num(0)->state.CID, card, sizeof card);
+    SAY("%s", card);
+    uint32_t mb, left;
+    coco_boot_card_room(&mb, &left);
+    if (mb) SAY("SIZE     %lu.%luG", (unsigned long)(mb / 1024), (unsigned long)(mb % 1024 * 10 / 1024));
+    if (mb && left) SAY(", %lu.%luG FREE", (unsigned long)(left / 1024), (unsigned long)(left % 1024 * 10 / 1024));
+    SAY("%s", mb ? "\r\r" : "\r");
+    int found = 0;
+    for (uint8_t a = 1; a <= CFG_TUH_DEVICE_MAX; a++) {
+        uint16_t vid = 0, pid = 0;
+        if (!tuh_mounted(a) || !tuh_vid_pid_get(a, &vid, &pid)) continue;
+        const char *kind = "DEVICE";
+        for (uint8_t i = 0; i < tuh_hid_itf_get_count(a); i++) {
+            uint8_t p = tuh_hid_interface_protocol(a, i);
+            if (p == HID_ITF_PROTOCOL_KEYBOARD) { kind = "KEYBOARD"; break; }
+            if (p == HID_ITF_PROTOCOL_MOUSE) kind = "MOUSE";
+        }
+        if (a <= USB_PAD_MAX_DADDR && g_pad_kind_of[a] != PAD_NONE) kind = "GAMEPAD";
+        SAY("USB      %04X:%04X %s\r", vid, pid, kind);
+        found++;
+    }
+    SAY("%s", found ? "\r" : "USB      NOTHING PLUGGED IN\r\r");
+    char clk[40];
+    if (coco_boot_clock_text(clk, sizeof clk, nullptr, 0)) SAY("CLOCK    %.16s\r", clk);
+    uint32_t up = millis() / 1000u;
+    SAY("UP       %lu:%02lu:%02lu\r", (unsigned long)(up / 3600u), (unsigned long)(up / 60u % 60u), (unsigned long)(up % 60u));
+    SAY("RESET    %s\r", g_bt_reset);
+    const char *p0 = coco_boot_drive_path(0);
+    SAY("DRIVE 0  %s\r", p0 ? p0 + 2 : "EMPTY");
+#undef SAY
+}
+
 // PIZERO-156: the F1 INFO page, a line at a time (32 columns at most; the
 // labels are 7 wide so a git describe with -dirty still fits).
 static int info_lines(char lines[][33], int max) {
@@ -3986,12 +4086,7 @@ static int info_lines(char lines[][33], int max) {
     {   // PIZERO-242/345: the machine, indexed by MACH_* (all four). A CoCo 3
         // setting with no usable coco3.rom runs as a CoCo 2 (PIZERO-133), so
         // say which CoCo 2 it became and why.
-        static const char *const m[MACH_N] = { "COCO ZERO", "COCO 2", "COCO 3", "COCO 2+" };
-        uint8_t k = g_settings.machine < MACH_N ? g_settings.machine : MACH_COCOZERO;
-        if (settings_is_coco3(&g_settings) && !IS_COCO3())
-            INFO("MACH   %s, NO COCO3.ROM", k == MACH_COCOZERO ? "COCO 2+" : "COCO 2");
-        else
-            INFO("MACH   %s", m[k]);
+        INFO("MACH   %s%s", machine_name(), settings_is_coco3(&g_settings) && !IS_COCO3() ? ", NO COCO3.ROM" : "");
     }
     INFO("%s", "");
     // PIZERO-345: CHIP and ID share a line. The page holds 14 (CARD_ROWS - 2),

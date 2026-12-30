@@ -25,14 +25,17 @@ struct txtc;
 //   TXTC_MORE  only part is done; call the same function again
 //   TXTC_LOADM the ROM does LOADM and EXEC with the same argument
 //   TXTC_LINE  there is a new line at BASIC_LINBUF: go on with that
-enum { TXTC_ROM = 0x100, TXTC_ASK, TXTC_MORE, TXTC_LOADM, TXTC_LINE };
+//   TXTC_PRINT print reply, then call the same function again
+//   TXTC_KEY   the same, but wait for a key first and take reply off the
+//              screen again; BREAK ends the command
+enum { TXTC_ROM = 0x100, TXTC_ASK, TXTC_MORE, TXTC_LOADM, TXTC_LINE, TXTC_PRINT, TXTC_KEY };
 typedef int (*txtc_fn)(struct basic_ctx *c, const char *arg, const char *to, char *reply, size_t n);
 
 struct txtc {
     txtc_fn run, yes;
     uint16_t at, args;              // where the statement begins, and its argument
     bool tail;                      // more may follow the string: the ROM will read it
-    bool given, asking, again, rom;
+    bool given, asking, again, rom, key;
     bool two, given2;               // two: there may be a TO and a second one, a string or a drive
     uint8_t step;
     uint16_t wait;                  // then pause this long (BASIC_R_DELAY), before the next statement
@@ -100,7 +103,9 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
         }
         if (e == TXTC_MORE) { c->x = TXTC_PAUSE; basic_call(c, BASIC_R_DELAY); return true; }
         t->asking = e == TXTC_ASK;
-        if (t->asking) e = 0;
+        t->key = e == TXTC_KEY;
+        if (e == TXTC_PRINT) t->again = true;
+        if (t->asking || t->key || t->again) e = 0;
         if (e) { basic_error(c, (uint8_t)e); return false; }
         t->step = 4;
         break;
@@ -114,9 +119,21 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
         if (yes) { t->run = t->yes; t->again = true; }
         break;
     }
+    case 9: {
+        bool stop = c->a == 3;                      // BREAK
+        size_t l = strlen(t->out);
+        memset(t->out, 8, l);
+        t->out[l] = stop ? '\r' : '\0'; t->out[l + 1] = '\0';
+        t->outpos = 0;
+        t->key = false;
+        t->again = !stop;
+        t->step = 4;
+        break;
+    }
     default:
         if (t->out[t->outpos]) { c->a = (uint8_t)t->out[t->outpos++]; basic_call(c, BASIC_R_PUT); return true; }
         if (t->asking) { t->step = 5; basic_call(c, BASIC_R_KEY); return true; }
+        if (t->key) { t->step = 9; basic_call(c, BASIC_R_KEY); return true; }
         if (t->again) { t->again = false; t->outpos = 0; t->out[0] = 0; t->step = 3; break; }
         if (t->wait) { c->x = t->wait; t->wait = 0; basic_call(c, BASIC_R_DELAY); return true; }
         basic_done(c);

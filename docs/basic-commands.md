@@ -4,7 +4,7 @@ How to take over one of BASIC's commands, or add one, from the emulator, without
 changing a ROM. A working reference: add what you learn, and say how you know.
 
 **Status, 2026-12-30:** in the product build and run on the board as both
-machines: RESTART, DIR, CD, EDIT, KILL, RENAME, COPY, MKDIR, RMDIR and RUN
+machines: RESTART, DIR, CD, EDIT, KILL, RENAME, COPY, MKDIR, RMDIR, INFO and RUN
 (`basic_commands` in settings.txt turns them off). MOUNT is not built (PIZERO-367).
 What the commands do is in [`commands.md`](commands.md); the whole picture,
 with what is and is not intercepted, is in [`virtual-disks.md`](virtual-disks.md).
@@ -188,6 +188,16 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
 `src/folder_command.h`. **A message or an error?** At the prompt a refusal can
 explain itself in words, but a program would run on past it. `folder_say` prints
 the words when typed, and in a program gives an error as well **[T]**.
+
+## INFO (PIZERO-385)
+
+`src/info_command.h`; the board's own lines are `info_machine` in `src/main.cpp`.
+It makes its whole text first, then shows it a line at a time with two answers
+any command can use: `TXTC_PRINT` (print this and call me again) and `TXTC_KEY`
+(wait for a key, then rub the prompt out) **[T]**. Finding where a machine-code
+file loads means stepping through all its parts, so that is done a few at a time.
+A disk that is in a drive is already open for writing and cannot be opened again,
+so its directory is read through the drive.
 
 ## RENAME and COPY (PIZERO-357, 358)
 

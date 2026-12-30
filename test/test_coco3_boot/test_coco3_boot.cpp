@@ -25,6 +25,7 @@
 #include "../../src/decb_steps.h"
 #include "../../src/copy_command.h"
 #include "../../src/folder_command.h"
+#include "../../src/info_command.h"
 #include "../../src/run_command.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
@@ -1208,6 +1209,23 @@ static int k_cd(struct basic_ctx *, unsigned d, const char *p) { snprintf(g_cd, 
 static const struct run_env k_run = { &k_env, k_cd };
 static int k_runit(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return run_run(&k_run, c, a, r, n); }
 
+// PIZERO-385: the real INFO.
+static bool in_stat(const char *p, struct info_stat *st) {
+    const struct memfile *m = ld_at(p);
+    if (!m && !ld_is_folder(p) && !strstr(p, ".DSK")) return false;
+    st->size = m ? m->size : 161280; st->date = (46 << 9) | (12 << 5) | 30; st->time = (14 << 11) | (5 << 5);
+    return true;
+}
+static const char *in_path(unsigned d) { return d ? NULL : g_ld_here ? g_ld_here : "0:/coco/WORK.DSK"; }
+static void in_machine(char *out, size_t n) {
+    static const uint8_t cid[16] = { 3, 'S', 'D', 'S', 'D', '3', '2', 'G', 0x80, 0x7A, 0x3F, 0x21, 0xC4, 0x01, 0x83, 0 };
+    info_card_id(cid, out, n);
+    for (int i = 3; i < 20; i++) snprintf(out + strlen(out), n - strlen(out), "row %d\r", i);
+}
+static const struct info_env k_ienv = { &k_env, in_stat, fo_holds, in_path, in_machine };
+static struct info g_in;
+static int k_info(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return info_run(&g_in, c, true, a, r, n); }
+
 static struct txtc g_kt;
 static int k_start(int id, struct basic_ctx *c) {
     if (g_krom) { g_krom = false; g_kwas++; return BASIC_LEAVE; }
@@ -1216,17 +1234,18 @@ static int k_start(int id, struct basic_ctx *c) {
         if (r == TXTC_LOADM) { basic_loadm_exec(c); return BASIC_ERROR; }
         if (r) return BASIC_LEAVE;
     }
-    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : id == 5 ? k_rmdir : k_runit); g_kt.yes = id == 3 ? k_copy : k_yes;
+    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : id == 5 ? k_rmdir : id == 7 ? k_info : k_runit); g_kt.yes = id == 3 ? k_copy : k_yes;
     g_kt.two = id == 2 || id == 3; g_kt.tail = id == 6;
     g_fo_card = k_ld; g_fo_card.names.is_folder = fo_is_folder;
     memset(&g_cp, 0, sizeof g_cp); g_cp.env = &k_env;
+    memset(&g_in, 0, sizeof g_in); g_in.env = &k_ienv;
     g_kt.at = c->at; g_kbegan = false;
     return BASIC_RUN;
 }
 static bool k_step(struct basic_ctx *c) { bool on = txtc_step(&g_kt, c); if (!on) g_krom = g_kt.rom; return on; }
-static void k_cancel(void) { copy_abort(&g_cp); }
-static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 }, { "\x8E", 6 } };
-static const struct basic_commands k_ldc = { k_kwords, 6, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
+static void k_cancel(void) { copy_abort(&g_cp); info_end(&g_in); }
+static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 }, { "\x8E", 6 }, { "INFO", 7 } };
+static const struct basic_commands k_ldc = { k_kwords, 7, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
     struct c3_regs r;
     c3_regs(&r);
@@ -1466,7 +1485,37 @@ static void test_folder_files(void) {
     ld_do("RENAME\"/OUT.BIN\" TO \"/OUT3.BIN\"", "OK", 60);  SAME("0:/OUT3.BIN", bin, 5010);
     ld_do("RENAME\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
     ld_do("COPY\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
+    ld_do("INFO\"THIRD\"", "LOCKED", 60);
     g_ld_lock = false;
+    // PIZERO-385: INFO.
+    ld_do("INFO\"THIRD\":PRINT\"NEXT\"", "NEXT", 60);
+    SEES("/COCO/THIRD.BIN"); SEES("PROGRAM  5,010 BYTES"); SEES("CHANGED  2026-12-30 14:05");
+    SEES("LOADS    $4000-$5387"); SEES("STARTS   $4000"); SEES_NOT("LOCKED");
+    ld_do("INFO\"HELLO\"", "BASIC    19 BYTES", 60);         SEES_NOT("SAVED AS TEXT");
+    ld_do("INFO\"GAME\"", "SAVED AS TEXT", 60);
+    ld_do("INFO\"BIG.DAT\"", "TEXT     200,000 BYTES", 60);
+    ld_do("INFO\"EMPTY\"", "0 BYTES", 60);
+    static uint8_t dsk[161280];                            // one file, two granules used
+    memset(dsk, 0xFF, sizeof dsk);
+    dsk[17 * 18 * 256 + 256] = 1; dsk[17 * 18 * 256 + 257] = 0xC1;
+    memcpy(dsk + 17 * 18 * 256 + 512, "ONE     BAS", 11);
+    mem_add("0:/coco/games.old.dsk", dsk, sizeof dsk);
+    ld_do("INFO\"GAMES.OLD\"", "DISK     161,280 BYTES", 60);  SEES("1 FILE, 148K FREE");
+    g_nmem--;
+    ld_do("INFO\"GAMES\"", "FOLDER   2 FILES, 0 FOLDERS", 60);
+    ld_do("INFO\"\"", "FOLDER   2 FILES", 60);
+    ld_do("INFO\":2\"", "DRIVE 2 IS EMPTY", 60);
+    ld_do("INFO\"NOPE\"", "?NE ERROR", 60);
+    ld_do("INFO 5", "?TM ERROR", 60);
+    ld_do("INFO\"HELLO\"X", "?SN ERROR", 60);
+    ld_do("INFO=5:PRINT INFO*2", " 10", 60);
+    ld_do("INFO", "ANY KEY FOR MORE", 60);
+    SEES("CARD     SANDISK SD32G"); SEES("SERIAL   7A3F21C4, MADE 2024-03"); SEES("ROW 14"); SEES_NOT("ROW 15");
+    type("X"); run_fields(60); SEES("ROW 15"); SEES("ROW 19"); SEES("OK"); SEES_NOT("ANY KEY");
+    ld_do("INFO", "ANY KEY FOR MORE", 60);
+    c3_key(2, 6, 1); run_fields(5); c3_key(2, 6, 0); run_fields(30); SEES("OK"); SEES_NOT("ROW 15");
+    type("NEW\n10 INFO\n20 PRINT\"WENT ON\"\n");
+    ld_do("RUN", "WENT ON", 90); SEES("ROW 19");             // a program does not stop
     TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
 
     // A real disk in the drive: its own files are the ROM's, a path is ours,
@@ -1496,6 +1545,10 @@ static void test_folder_files(void) {
     type("NEW\n10 SAVE\"T2\":IF 1=1 THEN KILL\"T2.BAS\":PRINT\"GONE\"FREE(0)\n");
     ld_do("RUN", "GONE 66", 400);
     type("NEW\n10 PRINT\"ONDISK\"\n");
+    ld_do("INFO\"D\"", "ON DISK  WORK.DSK", 60);           SEES("D.BAS"); SEES("BASIC"); SEES_NOT("CHANGED");
+    ld_do("INFO\"\"", "IN DRIVE 0", 60);                    SEES("/COCO/WORK.DSK"); SEES("DISK     161,280 BYTES"); SEES("K FREE");
+    ld_do("INFO\"NOPE\"", "?NE ERROR", 60);
+    ld_do("INFO\"/COCO/THIRD\"", "STARTS   $4000", 60);
     // In and out of the disk, and the ROM's own when both are in it.
     ld_do("COPY\"/COCO/THIRD.BIN\" TO 0:PRINT\"NEXT\"", "NEXT", 200);
     ld_do("CLEAR200,&H3FFF:LOADM\"THIRD\",&H1000:PRINT\"BACK\"", "BACK", 300);

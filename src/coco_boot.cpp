@@ -42,6 +42,7 @@ extern "C" {
 #include "soak_log.h"           // PIZERO-379: reading the log that is running
 #include "copy_command.h"       // PIZERO-357, 358: RENAME and COPY, host-tested
 #include "folder_command.h"     // PIZERO-366: MKDIR and RMDIR, host-tested
+#include "info_command.h"       // PIZERO-385: INFO, host-tested
 #include "decb_steps.h"         // PIZERO-350: LOAD from a folder, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
@@ -2196,6 +2197,30 @@ static bool fo_holds(const char *path, struct folder_holds *h) {
 }
 
 const struct folder_env coco_boot_folders = { &coco_boot_files, cp_is_disk, fo_make, fo_remove, fo_holds };
+
+// ---- INFO (PIZERO-385, info_command.h) ----
+
+extern "C" bool coco_boot_stat(const char *path, struct info_stat *st) {
+    FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
+    bool ok = fi && f_stat(path, fi) == FR_OK;
+    if (ok) { st->size = (uint32_t)fi->fsize; st->date = fi->fdate; st->time = fi->ftime; }
+    free(fi);
+    return ok;
+}
+
+// From what the card says and FatFs already holds: f_getfree would read the
+// whole FAT when the count is not known, which takes seconds.
+extern "C" void coco_boot_card_room(uint32_t *size_mb, uint32_t *free_mb) {
+    *size_mb = *free_mb = 0;
+    DIR *d = (DIR *)malloc(sizeof *d);
+    if (d && f_opendir(d, "0:/") == FR_OK) {
+        const FATFS *fs = d->obj.fs;
+        *size_mb = (uint32_t)((uint64_t)(fs->n_fatent - 2) * fs->csize / 2048);
+        if (fs->free_clst <= fs->n_fatent - 2) *free_mb = (uint32_t)((uint64_t)fs->free_clst * fs->csize / 2048);
+        f_closedir(d);
+    }
+    free(d);
+}
 
 // ---- CD (PIZERO-365, 372): go somewhere, by putting it in the drive ----
 

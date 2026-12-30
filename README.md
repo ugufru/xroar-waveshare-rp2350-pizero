@@ -204,6 +204,7 @@ command works there, with long names in folders:
 | `LOAD` `LOADM` `SAVE` `SAVEM` `MERGE` `OPEN` | As in Disk BASIC, on ordinary files of any size |
 | `COPY` `RENAME` `KILL` | In and out of disks too. A file killed in a folder goes to `/coco/trash` |
 | `MKDIR` `RMDIR` | Make a folder, remove an empty one |
+| `INFO` | The machine, its board ID and its SD card; `INFO"X"` gives a file's or folder's size, date and more |
 | `EDIT"NOTES"` | Write a text file in the editor |
 | `RESTART` | Reboot |
 

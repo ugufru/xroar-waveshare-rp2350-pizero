@@ -226,6 +226,11 @@ extern const struct copy_env coco_boot_copy;
 // PIZERO-366: and for MKDIR and RMDIR (folder_command.h).
 struct folder_env;
 extern const struct folder_env coco_boot_folders;
+// PIZERO-385: and for INFO: a file's date and size, and the card's size and
+// free space in MB (0: not known, as counting it would take seconds).
+struct info_stat;
+bool coco_boot_stat(const char *path, struct info_stat *st);
+void coco_boot_card_room(uint32_t *size_mb, uint32_t *free_mb);
 // PIZERO-359: where DIR's names come from (dir_command.h), and the size of the
 // memory it wants as its context.
 struct dirc_src;

@@ -86,7 +86,7 @@ Not everything is intercepted. This is all of it:
 | `DSKO$` `DSKINI`, and `BACKUP` to it | Not taken over: should be refused, as any sector write is; not yet tried one by one (PIZERO-361) | The ROM's |
 | `DRIVE` `FILES` `FIELD` `LSET` `RSET` `VERIFY` `UNLOAD` `DOS` | Not taken over | The ROM's |
 
-Ours alone: `CD`, `MKDIR`, `RMDIR`, `RUNM`, `RESTART`, and `EDIT` with a name.
+Ours alone: `CD`, `MKDIR`, `RMDIR`, `RUNM`, `INFO`, `RESTART`, and `EDIT` with a name.
 
 ## What that means
 

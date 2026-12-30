@@ -58,6 +58,8 @@ simply what is in the current drive, normally drive 0.
 | `RENAME"A.BAS" TO "B.BAS"` | Renames, and moves: `TO "GAMES"` puts it in that folder. Folders too | Renames |
 | `COPY"A.BAS" TO "B.BAS"` | A second one. `TO "GAMES"` or `TO 1` keeps the name. `COPY"*" TO "GAMES"` says how many and asks first | The same |
 | `MKDIR"GAMES"` `RMDIR"GAMES"` | Make a folder; remove an empty one. If it is not empty, `RMDIR` says what is in it | A disk has no folders |
+| `INFO"X"` | What X is, its exact size, the date it changed, and where a machine-code program loads and starts. For a folder, how many files; for a `.DSK`, its files and room | The same, but files on a disk have no date |
+| `INFO` | The machine: firmware, board ID, chip, SD card, USB devices, clock | The same |
 | `EDIT"NOTES"` | The text editor: **Ctrl-S** saves, **ESC** goes back to BASIC. Up to 4K. A new name starts a new file. `EDIT 10` is still BASIC's | The same; only to look if the disk is locked or a file is open on it |
 | `RESTART` | Reboot now, with the drives as they are: **Ctrl-Esc** without the question | The same |
 
@@ -105,3 +107,22 @@ Nothing empties it by itself.
   `machine = coco3`. Starting it from F12 or F9 does.
 - **A program that uses the new commands** needs a CoCo Zero. On a real CoCo they give
   `?SN ERROR`.
+
+## More about INFO
+
+`INFO` by itself is longer than a CoCo 2 screen, so it waits for a key at each
+screenful; **BREAK** stops it. In a program it does not wait.
+
+- **`BOARD`** is the chip's own factory ID, different on every CoCo Zero. The F1
+  page calls it `SERIAL`. The SD card's `SERIAL` is the card's own.
+- **`SPEED`** is how many frames the last second had (60 is right) and how much of
+  the time allowed the slowest one took. **`LATE`** counts frames that took too
+  long, and **`FREEZES`** the times the board had to restart itself. A few late
+  frames are normal: starting a program or changing disks can cause one.
+- **Dates on files the CoCo Zero saved are approximate.** The board has no
+  battery clock: at power-on it carries on from the newest file on the card.
+- **`FREE`** on the card is the count the card itself keeps. It is left out when
+  the card has none, because counting would take several seconds.
+
+`INFO""` is the folder or disk you are in, and `INFO":1"` what is in drive 1.
+Without an extension, `INFO"X"` looks for `X.BAS`, `X.BIN`, `X.DSK` and `X.TXT`.
