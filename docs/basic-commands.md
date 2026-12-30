@@ -165,6 +165,12 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
 - **Long work is done in parts** (`TXTC_MORE`): one file, then the ROM's delay, so
   the picture and sound go on.
 
+## MKDIR and RMDIR (PIZERO-366)
+
+`src/folder_command.h`. **A message or an error?** At the prompt a refusal can
+explain itself in words, but a program would run on past it. `folder_say` prints
+the words when typed, and in a program gives an error as well **[T]**.
+
 ## RENAME and COPY (PIZERO-357, 358)
 
 `src/copy_command.h`, with the card behind `struct copy_env`.

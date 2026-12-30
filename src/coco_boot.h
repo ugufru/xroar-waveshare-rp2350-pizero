@@ -223,6 +223,9 @@ extern const struct decbs_card coco_boot_files;
 // PIZERO-357, 358: and for COPY and RENAME (copy_command.h).
 struct copy_env;
 extern const struct copy_env coco_boot_copy;
+// PIZERO-366: and for MKDIR and RMDIR (folder_command.h).
+struct folder_env;
+extern const struct folder_env coco_boot_folders;
 // PIZERO-359: where DIR's names come from (dir_command.h), and the size of the
 // memory it wants as its context.
 struct dirc_src;

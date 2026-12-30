@@ -207,6 +207,8 @@ file that is in the trash deletes it for good, so `KILL"/COCO/TRASH/*"` empties 
 and moves folders too. `COPY` takes a new name, a folder or a drive number after `TO`, and either side can be a
 folder or the inside of a `.DSK`: `COPY"*:1" TO 0` copies everything on the disk in drive 1 to where you are,
 after asking. Neither writes over a file that is already there (`?AE ERROR`).
+`MKDIR"GAMES"` makes a folder and `RMDIR"GAMES"` removes one, but only an empty one; otherwise it says what is in
+it, including files `DIR` does not show, such as a Mac's `.DS_Store`.
 `EDIT"NOTES"` opens `NOTES.TXT` in the text editor, new if there is none; **Ctrl-S** saves and **ESC** goes
 back to BASIC. The limit is 4K. It works inside a `.DSK` too, unless the disk is
 read-only or a program has a file open on it; then you can only look. In `/coco/log`, a bigger file shows its

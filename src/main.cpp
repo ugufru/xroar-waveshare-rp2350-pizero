@@ -124,6 +124,7 @@ extern "C" {
 #include "text_command.h"      // PIZERO-365
 #include "decb_steps.h"        // PIZERO-350
 #include "copy_command.h"      // PIZERO-357, 358
+#include "folder_command.h"    // PIZERO-366
 #include "rsdos_file.h"        // PIZERO-380
 #include "drive_browse.h"
 #include "dsk_catalog.h"   // PIZERO-81a
@@ -1698,10 +1699,10 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL, BW_RENAME, BW_COPY };
+enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL, BW_RENAME, BW_COPY, BW_MKDIR, BW_RMDIR };
 static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD },
     { "\xB6", BW_EDIT }, { "\xD2", BW_KILL },
-    { "\xD6", BW_RENAME }, { "\xDE", BW_COPY } };
+    { "\xD6", BW_RENAME }, { "\xDE", BW_COPY }, { "MKDIR", BW_MKDIR }, { "RMDIR", BW_RMDIR } };
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
@@ -2068,6 +2069,13 @@ static int rename_first(struct basic_ctx *c, const char *arg, const char *to, ch
     return rename_run(&coco_boot_copy, c, arg, to);
 }
 
+static int mkdir_first(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
+    return mkdir_run(&coco_boot_folders, c, arg, reply, n);
+}
+static int rmdir_first(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
+    return rmdir_run(&coco_boot_folders, c, arg, reply, n);
+}
+
 static int basic_start(int id, struct basic_ctx *c) {
     if (g_rom_next) { g_rom_next = false; return BASIC_LEAVE; }
     if (id == BW_EDIT && !txtc_edit_is_ours(c)) return BASIC_LEAVE;
@@ -2078,7 +2086,8 @@ static int basic_start(int id, struct basic_ctx *c) {
         dirc_begin(g_dirc, &coco_boot_dir_src, g_dirc + 1, c->peek(0x095A) & 3, IS_COCO3());
         return BASIC_RUN;
     }
-    if (id == BW_CD || id == BW_EDIT || id == BW_KILL || id == BW_RENAME || id == BW_COPY) {
+    if (id == BW_CD || id == BW_EDIT || id == BW_KILL || id == BW_RENAME || id == BW_COPY
+        || id == BW_MKDIR || id == BW_RMDIR) {
         if (id == BW_COPY) {
             g_copy = (struct copy *)calloc(1, sizeof *g_copy);
             if (!g_copy) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
@@ -2087,7 +2096,8 @@ static int basic_start(int id, struct basic_ctx *c) {
         g_txtc = (struct txtc *)malloc(sizeof *g_txtc);
         if (!g_txtc) { basic_cancel(); basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
         txtc_begin(g_txtc, id == BW_CD ? cd_run : id == BW_EDIT ? edit_run : id == BW_KILL ? kill_first
-                           : id == BW_COPY ? copy_first : rename_first);
+                           : id == BW_COPY ? copy_first : id == BW_MKDIR ? mkdir_first
+                           : id == BW_RMDIR ? rmdir_first : rename_first);
         g_txtc->yes = id == BW_COPY ? copy_first : kill_yes;
         g_txtc->two = id == BW_COPY || id == BW_RENAME;
         g_txtc->at = c->at;

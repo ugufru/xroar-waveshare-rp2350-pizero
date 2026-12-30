@@ -41,6 +41,7 @@ extern "C" {
 #include "dir_command.h"        // PIZERO-359: DIR, host-tested
 #include "soak_log.h"           // PIZERO-379: reading the log that is running
 #include "copy_command.h"       // PIZERO-357, 358: RENAME and COPY, host-tested
+#include "folder_command.h"     // PIZERO-366: MKDIR and RMDIR, host-tested
 #include "decb_steps.h"         // PIZERO-350: LOAD from a folder, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
@@ -2141,6 +2142,52 @@ static int cp_rename(const char *from, const char *to) {
 
 const struct copy_env coco_boot_copy = { &coco_boot_files, cp_is_disk, coco_boot_drive_protected, dsk_read_cb, dsk_write_cb,
     cp_next, cp_rename };
+
+// ---- MKDIR and RMDIR (PIZERO-366, folder_command.h) ----
+
+static int fo_make(const char *path) {
+    FRESULT fr = f_mkdir(path);
+    Serial.printf("[file] folder %s made (%d)\r\n", path, fr);
+    switch (fr) {
+    case FR_OK:           return 0;
+    case FR_EXIST:        return COPY_E_AE;
+    case FR_NO_PATH:      return BASIC_E_NE;
+    case FR_INVALID_NAME: return DECBS_E_FN;
+    case FR_DENIED:       return DECBS_E_DF;
+    default:              return BASIC_E_IO;
+    }
+}
+
+static int fo_remove(const char *path) {
+    if (in_a_drive(path) || !strcasecmp(path, "0:/coco")) return BASIC_E_AO;
+    FRESULT fr = f_rmdir(path);                     // only ever an empty one
+    Serial.printf("[file] folder %s removed (%d)\r\n", path, fr);
+    switch (fr) {
+    case FR_OK:     return 0;
+    case FR_LOCKED: return BASIC_E_AO;
+    case FR_DENIED: return DECBS_E_WP;
+    default:        return BASIC_E_IO;
+    }
+}
+
+static bool fo_holds(const char *path, struct folder_holds *h) {
+    struct ws { DIR d; FILINFO fi; } *w = (struct ws *)malloc(sizeof(struct ws));
+    if (!w) return false;
+    FRESULT fr = f_opendir(&w->d, path);
+    if (fr == FR_OK) {
+        while ((fr = f_readdir(&w->d, &w->fi)) == FR_OK && w->fi.fname[0]) {
+            if (w->fi.fname[0] == '.' || (w->fi.fattrib & (AM_HID | AM_SYS))) {
+                if (!h->hidden++) snprintf(h->name, sizeof h->name, "%s", w->fi.fname);
+            } else if (w->fi.fattrib & AM_DIR) h->folders++;
+            else h->files++;
+        }
+        f_closedir(&w->d);
+    }
+    free(w);
+    return fr == FR_OK;
+}
+
+const struct folder_env coco_boot_folders = { &coco_boot_files, cp_is_disk, fo_make, fo_remove, fo_holds };
 
 // ---- CD (PIZERO-365, 372): go somewhere, by putting it in the drive ----
 

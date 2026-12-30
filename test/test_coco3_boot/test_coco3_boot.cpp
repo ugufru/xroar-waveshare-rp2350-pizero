@@ -24,6 +24,7 @@
 #include "../../src/text_command.h"
 #include "../../src/decb_steps.h"
 #include "../../src/copy_command.h"
+#include "../../src/folder_command.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -1185,19 +1186,35 @@ static struct copy g_cp;
 static int k_copy(struct basic_ctx *c, const char *a, const char *to, char *r, size_t n) { return copy_run(&g_cp, c, a, to, r, n); }
 static int k_rename(struct basic_ctx *c, const char *a, const char *to, char *, size_t) { return rename_run(&k_env, c, a, to); }
 
+// PIZERO-366: the real MKDIR and RMDIR. One made folder is enough.
+static char g_made[96];
+static struct folder_holds g_holds;
+static bool fo_is_folder(const char *p) { return (g_made[0] && !strcasecmp(p, g_made)) || ld_is_folder(p); }
+static int fo_make(const char *p) { snprintf(g_made, sizeof g_made, "%s", p); return 0; }
+static int fo_remove(const char *p) { if (strcasecmp(p, g_made)) return BASIC_E_AO; g_made[0] = 0; return 0; }
+static bool fo_holds(const char *p, struct folder_holds *h) {
+    if (!strcasecmp(p, g_made)) *h = g_holds; else h->files = 2;
+    return true;
+}
+static struct decbs_card g_fo_card;
+static const struct folder_env k_fo = { &g_fo_card, ld_is_disk, fo_make, fo_remove, fo_holds };
+static int k_mkdir(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return mkdir_run(&k_fo, c, a, r, n); }
+static int k_rmdir(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return rmdir_run(&k_fo, c, a, r, n); }
+
 static struct txtc g_kt;
 static int k_start(int id, struct basic_ctx *c) {
     if (g_krom) { g_krom = false; g_kwas++; return BASIC_LEAVE; }
-    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : k_copy); g_kt.yes = id == 3 ? k_copy : k_yes;
-    g_kt.two = id > 1;
+    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : k_rmdir); g_kt.yes = id == 3 ? k_copy : k_yes;
+    g_kt.two = id == 2 || id == 3;
+    g_fo_card = k_ld; g_fo_card.names.is_folder = fo_is_folder;
     memset(&g_cp, 0, sizeof g_cp); g_cp.env = &k_env;
     g_kt.at = c->at; g_kbegan = false;
     return BASIC_RUN;
 }
 static bool k_step(struct basic_ctx *c) { bool on = txtc_step(&g_kt, c); if (!on) g_krom = g_kt.rom; return on; }
 static void k_cancel(void) { copy_abort(&g_cp); }
-static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 } };
-static const struct basic_commands k_ldc = { k_kwords, 3, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
+static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 } };
+static const struct basic_commands k_ldc = { k_kwords, 5, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
     struct c3_regs r;
     c3_regs(&r);
@@ -1404,7 +1421,27 @@ static void test_folder_files(void) {
     ld_do("RENAME\"GAMES\" TO \"GAMES/X\"", "?FN ERROR", 60);
     ld_do("RENAME\"NOPE\" TO \"X\"", "?NE ERROR", 60);
     ld_do("RENAME\"THIRD.BIN\"", "?SN ERROR", 60);
+    // PIZERO-366
+    ld_do("MKDIR\"NEW ONE/\":PRINT\"NEXT\"", "NEXT", 60);    TEST_ASSERT_EQUAL_STRING("0:/coco/NEW ONE", g_made);
+    ld_do("MKDIR\"new one\"", "?AE ERROR", 60);
+    ld_do("MKDIR\"BIG.DAT\"", "?AE ERROR", 60);
+    ld_do("MKDIR\"NOPE/X\"", "?NE ERROR", 60);
+    ld_do("MKDIR\"A*\"", "?FN ERROR", 60);
+    ld_do("MKDIR", "?SN ERROR", 60);
+    ld_do("MKDIR 5", "?TM ERROR", 60);
+    g_holds = { 12, 1, 1, ".DS_Store" };
+    ld_do("RMDIR\"NEW ONE\"", "NOT EMPTY:", 60);
+    SEES("12 FILES"); SEES("1 FOLDER"); SEES("1 HIDDEN, SUCH AS"); SEES(".DS"); TEST_ASSERT_TRUE(g_made[0]);
+    type("NEW\n10 RMDIR\"NEW ONE\"\n20 PRINT\"WENT ON\"\n");
+    ld_do("RUN", "?AO ERROR IN 10", 60); SEES_NOT("WENT ON"); TEST_ASSERT_TRUE(g_made[0]);
+    memset(&g_holds, 0, sizeof g_holds);
+    ld_do("RMDIR\"BIG.DAT\"", "?NE ERROR", 60);
+    ld_do("RMDIR\"GAMES\"", "2 FILES", 60);
+    ld_do("RMDIR\"/\"", "?AO ERROR", 60);
+    ld_do("RMDIR\"NEW ONE\":PRINT\"NEXT\"", "NEXT", 60);      TEST_ASSERT_FALSE(g_made[0]);
     g_ld_lock = true;
+    ld_do("MKDIR\"X\"", "?WP ERROR", 60);
+    ld_do("RMDIR\"GAMES\"", "?WP ERROR", 60);
     ld_do("RENAME\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
     ld_do("COPY\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
     g_ld_lock = false;
@@ -1458,6 +1495,9 @@ static void test_folder_files(void) {
     ld_do("COPY\"L3.TXT\" TO \"/COCO/L3.TXT\":PRINT\"NEXT\"", "NEXT", 200); SAME("0:/coco/L3.TXT", text, 512);
     ld_do("RENAME\"L3.TXT\" TO \"/COCO/L4.TXT\"", "?FN ERROR", 200);
     type("NEW\n10 PRINT\"ONDISK\"\n");
+    ld_do("MKDIR\"X\"", "A DISK HAS NO FOLDERS IN IT.", 60); TEST_ASSERT_FALSE(g_made[0]);
+    ld_do("MKDIR\"/COCO/X\":PRINT\"NEXT\"", "NEXT", 60);      TEST_ASSERT_EQUAL_STRING("0:/COCO/X", g_made);
+    g_made[0] = 0;
     int w = g_ld_writes;
     ld_do("SAVE\"/COCO/X\"", "OK", 200);                      // to the card, not the disk
     TEST_ASSERT_NOT_NULL(ld_at("0:/coco/X.BAS"));
