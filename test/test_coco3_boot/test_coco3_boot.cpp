@@ -23,6 +23,7 @@
 #include "../../src/dir_command.h"
 #include "../../src/text_command.h"
 #include "../../src/decb_steps.h"
+#include "../../src/copy_command.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -381,7 +382,7 @@ static void test_typing(void) {
 // 1.1, on the CoCo 3, whose BASIC patches it. The "host directory" is in
 // memory; the sectors are made as coco_boot.cpp makes them.
 struct memfile { const char *name; const uint8_t *data; uint32_t size; };
-static struct memfile g_mem[80];
+static struct memfile g_mem[120];
 static int g_nmem, g_builds;
 static struct dirv g_view;
 
@@ -877,14 +878,14 @@ static uint8_t dc_peek(uint16_t a) { return lmem(a); }
 static struct txtc g_tc;                                  // PIZERO-365: CD
 static int g_dc_id;
 static char g_cd_log[300];
-static int cd_fake(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+static int cd_fake(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
     unsigned d = c->peek(DECB_DEFDRV);
     if (arg && decb_files_open(c, d)) return BASIC_E_AO;
     snprintf(g_cd_log, sizeof g_cd_log, "%u:%s", d, arg ? arg : "(none)");
     if (!arg) snprintf(reply, n, "/COCO\r");
     return arg && !strcmp(arg, "NOPE") ? BASIC_E_NE : 0;
 }
-static int ed_fake(struct basic_ctx *, const char *arg, char *, size_t) {
+static int ed_fake(struct basic_ctx *, const char *arg, const char *, char *, size_t) {
     snprintf(g_cd_log, sizeof g_cd_log, "E:%s", arg ? arg : "(none)");
     return 0;
 }
@@ -1117,7 +1118,7 @@ static bool ld_locked(unsigned) { return g_ld_lock; }
 static void *ld_create(const char *p, uint8_t *) {
     struct ld_out *o = (struct ld_out *)calloc(1, sizeof *o);
     snprintf(o->path, sizeof o->path, "%s", p);
-    o->data = (uint8_t *)malloc(70000); g_ld_opens++;
+    o->data = (uint8_t *)malloc(260000); g_ld_opens++;
     return o;
 }
 static bool ld_write(void *f, const uint8_t *in, int n) {
@@ -1155,18 +1156,48 @@ static int k_kill(struct basic_ctx *c, const char *arg, char *reply, size_t n, b
     g_kn--; g_kdone++;
     return wild ? TXTC_MORE : 0;
 }
-static int k_first(struct basic_ctx *c, const char *a, char *r, size_t n) { bool y = g_kbegan; g_kbegan = true; return k_kill(c, a, r, n, y); }
-static int k_yes(struct basic_ctx *c, const char *a, char *r, size_t n) { return k_kill(c, a, r, n, true); }
+static int k_first(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { bool y = g_kbegan; g_kbegan = true; return k_kill(c, a, r, n, y); }
+static int k_yes(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return k_kill(c, a, r, n, true); }
+// PIZERO-357, 358: the real COPY and RENAME, over g_mem and g_img.
+static bool ld_next(const char *folder, const char *pat, const char *after, char *name, size_t n) {
+    name[0] = 0;
+    for (int i = 0; i < g_nmem; i++) {
+        char dir[96];
+        const char *leaf = brw_leaf(g_mem[i].name);
+        snprintf(dir, sizeof dir, "%s", g_mem[i].name); brw_up(dir);
+        if (!strcasecmp(dir, folder) && dirc_match(pat, leaf) && strcasecmp(leaf, after) > 0
+            && (!name[0] || strcasecmp(leaf, name) < 0)) snprintf(name, n, "%s", leaf);
+    }
+    return name[0] != 0;
+}
+static int ld_rename(const char *a, const char *b) {
+    struct memfile *m = (struct memfile *)ld_at(a);
+    if (!m) return BASIC_E_IO;
+    m->name = strdup(b);
+    return 0;
+}
+static bool ld_is_disk(unsigned d) { return d == 0 && !g_ld_here; }
+static bool ld_dlock(unsigned) { return g_ld_lock; }
+static int ld_rd(void *d, unsigned t, unsigned s, uint8_t *o) { return img_read(*(unsigned *)d, t, s, o); }
+static int ld_wr(void *d, unsigned t, unsigned s, const uint8_t *i) { return img_write(*(unsigned *)d, t, s, i); }
+static const struct copy_env k_env = { &k_ld, ld_is_disk, ld_dlock, ld_rd, ld_wr, ld_next, ld_rename };
+static struct copy g_cp;
+static int k_copy(struct basic_ctx *c, const char *a, const char *to, char *r, size_t n) { return copy_run(&g_cp, c, a, to, r, n); }
+static int k_rename(struct basic_ctx *c, const char *a, const char *to, char *, size_t) { return rename_run(&k_env, c, a, to); }
+
 static struct txtc g_kt;
-static int k_start(int, struct basic_ctx *c) {
+static int k_start(int id, struct basic_ctx *c) {
     if (g_krom) { g_krom = false; g_kwas++; return BASIC_LEAVE; }
-    txtc_begin(&g_kt, k_first); g_kt.yes = k_yes; g_kt.at = c->at; g_kbegan = false;
+    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : k_copy); g_kt.yes = id == 3 ? k_copy : k_yes;
+    g_kt.two = id > 1;
+    memset(&g_cp, 0, sizeof g_cp); g_cp.env = &k_env;
+    g_kt.at = c->at; g_kbegan = false;
     return BASIC_RUN;
 }
 static bool k_step(struct basic_ctx *c) { bool on = txtc_step(&g_kt, c); if (!on) g_krom = g_kt.rom; return on; }
-static void k_cancel(void) {}
-static const struct basic_word k_kwords[] = { { "\xD2", 1 } };
-static const struct basic_commands k_ldc = { k_kwords, 1, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
+static void k_cancel(void) { copy_abort(&g_cp); }
+static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 } };
+static const struct basic_commands k_ldc = { k_kwords, 3, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
     struct c3_regs r;
     c3_regs(&r);
@@ -1346,6 +1377,39 @@ static void test_folder_files(void) {
     type("NEW\n10 A$=\"*.BAK\":KILL A$:PRINT\"DONE\"\n");
     ld_do("RUN", "DONE", 60); SEES_NOT("FILES?"); TEST_ASSERT_EQUAL_INT(1, g_kn);
 
+    // PIZERO-357, 358: between folders.
+    #define SAME(p, d, n) do { const struct memfile *q = ld_at(p); TEST_ASSERT_NOT_NULL_MESSAGE(q, p); \
+        TEST_ASSERT_EQUAL_UINT32(n, q->size); TEST_ASSERT_EQUAL_INT(0, memcmp(q->data, d, n)); } while (0)
+    g_ld_room = 250000;
+    ld_do("COPY\"BIN/A LONG PROGRAM NAME.BIN\" TO \"SECOND ONE.BIN\":PRINT\"NEXT\"", "NEXT", 90);
+    SAME("0:/coco/SECOND ONE.BIN", bin, 5010);
+    ld_do("COPY\"BIG.DAT\" TO \"GAMES\":PRINT\"NEXT\"", "NEXT", 400);
+    SAME("0:/coco/Games/big.dat", big, 200000);
+    ld_do("COPY\"BIG.DAT\" TO \"GAMES\"", "?AE ERROR", 60);
+    ld_do("COPY\"NOPE.DAT\" TO \"GAMES\"", "?NE ERROR", 60);
+    ld_do("COPY\"BIG.DAT\"", "?SN ERROR", 60);
+    ld_do("COPY\"BIG.DAT\" TO 9", "?DN ERROR", 60);
+    ld_do("COPY\"*.TXT\" TO \"X.TXT\"", "?FN ERROR", 60);
+    ld_do("COPY\"*.TXT\" TO \"GAMES\"", "COPY 3 FILES? ", 60);
+    type("N"); run_fields(30); TEST_ASSERT_NULL(ld_at("0:/coco/Games/lines.txt"));
+    ld_do("COPY\"*.TXT\" TO \"GAMES\"", "COPY 3 FILES? ", 60);
+    type("Y"); run_fields(90);
+    SAME("0:/coco/Games/lines.txt", text, 512); SAME("0:/coco/Games/empty.txt", "", 0);
+    ld_do("RENAME\"SECOND ONE.BIN\" TO \"THIRD.BIN\":PRINT\"NEXT\"", "NEXT", 60);
+    SAME("0:/coco/THIRD.BIN", bin, 5010); TEST_ASSERT_NULL(ld_at("0:/coco/SECOND ONE.BIN"));
+    ld_do("RENAME\"GAMES/LINES.TXT\" TO \"MOVED.TXT\"", "OK", 60);   SAME("0:/coco/MOVED.TXT", text, 512);
+    ld_do("RENAME\"MOVED.TXT\" TO \"GAMES\"", "OK", 60);            SAME("0:/coco/Games/MOVED.TXT", text, 512);
+    ld_do("RENAME\"THIRD.BIN\" TO \"BIG.DAT\"", "?AE ERROR", 60);
+    ld_do("RENAME\"THIRD.BIN\" TO \"Third.bin\"", "OK", 60);        SAME("0:/coco/Third.bin", bin, 5010);
+    ld_do("RENAME\"GAMES\" TO \"GAMES/X\"", "?FN ERROR", 60);
+    ld_do("RENAME\"NOPE\" TO \"X\"", "?NE ERROR", 60);
+    ld_do("RENAME\"THIRD.BIN\"", "?SN ERROR", 60);
+    g_ld_lock = true;
+    ld_do("RENAME\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
+    ld_do("COPY\"THIRD.BIN\" TO \"X\"", "?WP ERROR", 60);
+    g_ld_lock = false;
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+
     // A real disk in the drive: its own files are the ROM's, a path is ours,
     // and a path never writes to it.
     g_ld_here = NULL;
@@ -1365,6 +1429,7 @@ static void test_folder_files(void) {
     ld_do("RUN\"D\"", "ONDISK", 200);
     ld_do("RUN\"MORE\"", "EDITED", 200);
     ld_do("PRINT FREE(0)", " 65", 100);
+    g_kwas = 0;
     g_kdisk = true;                                        // KILL there goes back to the ROM whole
     ld_do("KILL\"TEST.BAS\":PRINT FREE(0)", " 66", 200);
     TEST_ASSERT_EQUAL_INT(1, g_kwas);
@@ -1372,12 +1437,33 @@ static void test_folder_files(void) {
     type("NEW\n10 SAVE\"T2\":IF 1=1 THEN KILL\"T2.BAS\":PRINT\"GONE\"FREE(0)\n");
     ld_do("RUN", "GONE 66", 400);
     type("NEW\n10 PRINT\"ONDISK\"\n");
+    // In and out of the disk, and the ROM's own when both are in it.
+    ld_do("COPY\"/COCO/THIRD.BIN\" TO 0:PRINT\"NEXT\"", "NEXT", 200);
+    ld_do("CLEAR200,&H3FFF:LOADM\"THIRD\",&H1000:PRINT\"BACK\"", "BACK", 300);
+    for (int i = 0; i < 5000; i++) TEST_ASSERT_EQUAL_HEX8(bin[5 + i], c3_phys(0x15000 + i));
+    ld_do("COPY\"THIRD.BIN\" TO \"/COCO/OUT.BIN\":PRINT\"NEXT\"", "NEXT", 200);
+    SAME("0:/coco/OUT.BIN", bin, 5010);
+    ld_do("COPY\"/COCO/THIRD.BIN\" TO \"0\"", "?AE ERROR", 200);
+    ld_do("COPY\"/COCO/BIG.DAT\" TO 0", "?DF ERROR", 200);
+    ld_do("COPY\"/COCO/BIN/A LONG PROGRAM NAME.BIN\" TO 0", "?FN ERROR", 200);
+    ld_do("COPY\"/COCO/LINES.TXT\" TO \"L.TXT\":PRINT\"NEXT\"", "NEXT", 200);
+    ld_do("COPY\"/COCO/EMPTY.TXT\" TO 0:PRINT\"NEXT\"", "NEXT", 200);
+    ld_do("OPEN\"I\",#1,\"EMPTY.TXT\":PRINT\"E\"EOF(1):CLOSE", "E-1", 200);
+    ld_do("COPY\"*.TXT\" TO \"/COCO\"", "COPY 2 FILES? ", 200);      // L.TXT goes, EMPTY.TXT is there
+    type("Y"); run_fields(200); SEES("?AE ERROR"); SAME("0:/coco/L.TXT", text, 512);
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+    g_kwas = 0;
+    ld_do("COPY\"L.TXT\" TO \"L2.TXT\":PRINT\"NEXT\"", "NEXT", 400);  TEST_ASSERT_EQUAL_INT(1, g_kwas);
+    ld_do("RENAME\"L2.TXT\" TO \"L3.TXT\":PRINT\"NEXT\"", "NEXT", 400); TEST_ASSERT_EQUAL_INT(2, g_kwas);
+    ld_do("COPY\"L3.TXT\" TO \"/COCO/L3.TXT\":PRINT\"NEXT\"", "NEXT", 200); SAME("0:/coco/L3.TXT", text, 512);
+    ld_do("RENAME\"L3.TXT\" TO \"/COCO/L4.TXT\"", "?FN ERROR", 200);
+    type("NEW\n10 PRINT\"ONDISK\"\n");
     int w = g_ld_writes;
     ld_do("SAVE\"/COCO/X\"", "OK", 200);                      // to the card, not the disk
     TEST_ASSERT_NOT_NULL(ld_at("0:/coco/X.BAS"));
     ld_do("KILL\"/COCO/X.BAS\"", "?FN ERROR", 200);
     ld_do("RENAME\"D.BAS\"TO\"/COCO/X.BAS\"", "?FN ERROR", 200);
-    ld_do("COPY\"D.BAS\"TO\"/COCO/X.BAS\"", "?FN ERROR", 200);
+    ld_do("COPY\"D.BAS\"TO\"/COCO/X.BAS\"", "?AE ERROR", 200);
     TEST_ASSERT_EQUAL_INT(w, g_ld_writes);
     TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
     c3_set_traps(0, NULL);

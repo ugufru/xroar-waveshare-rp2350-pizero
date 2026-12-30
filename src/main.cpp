@@ -123,6 +123,7 @@ extern "C" {
 #include "dir_command.h"       // PIZERO-359
 #include "text_command.h"      // PIZERO-365
 #include "decb_steps.h"        // PIZERO-350
+#include "copy_command.h"      // PIZERO-357, 358
 #include "rsdos_file.h"        // PIZERO-380
 #include "drive_browse.h"
 #include "dsk_catalog.h"   // PIZERO-81a
@@ -1697,9 +1698,10 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL };
+enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL, BW_RENAME, BW_COPY };
 static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD },
-    { "\xB6", BW_EDIT }, { "\xD2", BW_KILL } };
+    { "\xB6", BW_EDIT }, { "\xD2", BW_KILL },
+    { "\xD6", BW_RENAME }, { "\xDE", BW_COPY } };
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
@@ -1957,7 +1959,7 @@ static struct dirc *g_dirc;                       // DIR's memory, while it runs
 static struct txtc *g_txtc;                       // or CD's
 
 // PIZERO-365: CD"GAMES", CD"..", CD"/", CD"BACH.DSK"; CD alone says where you are.
-static int cd_run(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+static int cd_run(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
     unsigned d = c->peek(DECB_DEFDRV) & 3;
     if (arg && arg[0]) {
         if (decb_files_open(c, d) || decbs_busy(&g_decbs, c, d)) return BASIC_E_AO;
@@ -1977,7 +1979,7 @@ static int cd_run(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
 static char g_edit_path[BRW_PATH_MAX];            // "" for nothing asked
 static int  g_edit_drive = -1;                    // a file inside this drive's disk
 static bool g_edit_view;                          // which may only be looked at
-static int edit_run(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+static int edit_run(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
     char name[256];
     unsigned d = c->peek(DECB_DEFDRV) & 3;
     snprintf(name, sizeof name, "%s", arg ? arg : "");
@@ -2053,8 +2055,18 @@ static int kill_run(struct basic_ctx *c, const char *arg, char *reply, size_t n,
     if (wild && count) return TXTC_MORE;
     return wild && !g_killed ? BASIC_E_NE : 0;
 }
-static int kill_first(struct basic_ctx *c, const char *arg, char *reply, size_t n) { return kill_run(c, arg, reply, n, g_killed != 0); }
-static int kill_yes(struct basic_ctx *c, const char *arg, char *reply, size_t n) { return kill_run(c, arg, reply, n, true); }
+static int kill_first(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) { return kill_run(c, arg, reply, n, g_killed != 0); }
+static int kill_yes(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) { return kill_run(c, arg, reply, n, true); }
+
+static struct copy *g_copy;                       // while a COPY is going
+static int copy_first(struct basic_ctx *c, const char *arg, const char *to, char *reply, size_t n) {
+    int r = copy_run(g_copy, c, arg, to, reply, n);
+    if (r != TXTC_MORE && g_copy->d.disk) coco_boot_flush_drives();
+    return r;
+}
+static int rename_first(struct basic_ctx *c, const char *arg, const char *to, char *, size_t) {
+    return rename_run(&coco_boot_copy, c, arg, to);
+}
 
 static int basic_start(int id, struct basic_ctx *c) {
     if (g_rom_next) { g_rom_next = false; return BASIC_LEAVE; }
@@ -2066,11 +2078,18 @@ static int basic_start(int id, struct basic_ctx *c) {
         dirc_begin(g_dirc, &coco_boot_dir_src, g_dirc + 1, c->peek(0x095A) & 3, IS_COCO3());
         return BASIC_RUN;
     }
-    if (id == BW_CD || id == BW_EDIT || id == BW_KILL) {
+    if (id == BW_CD || id == BW_EDIT || id == BW_KILL || id == BW_RENAME || id == BW_COPY) {
+        if (id == BW_COPY) {
+            g_copy = (struct copy *)calloc(1, sizeof *g_copy);
+            if (!g_copy) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
+            g_copy->env = &coco_boot_copy;
+        }
         g_txtc = (struct txtc *)malloc(sizeof *g_txtc);
-        if (!g_txtc) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
-        txtc_begin(g_txtc, id == BW_CD ? cd_run : id == BW_EDIT ? edit_run : kill_first);
-        g_txtc->yes = kill_yes;
+        if (!g_txtc) { basic_cancel(); basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
+        txtc_begin(g_txtc, id == BW_CD ? cd_run : id == BW_EDIT ? edit_run : id == BW_KILL ? kill_first
+                           : id == BW_COPY ? copy_first : rename_first);
+        g_txtc->yes = id == BW_COPY ? copy_first : kill_yes;
+        g_txtc->two = id == BW_COPY || id == BW_RENAME;
         g_txtc->at = c->at;
         g_killed = 0;
         if (id == BW_EDIT) g_txtc->wait = TXTC_EDIT_WAIT;
@@ -2088,6 +2107,9 @@ static void basic_cancel(void) {
     if (g_dirc) dirc_close(g_dirc);
     free(g_dirc);
     free(g_txtc);
+    if (g_copy) copy_abort(g_copy);
+    free(g_copy);
+    g_copy = nullptr;
     g_dirc = nullptr;
     g_txtc = nullptr;
 }

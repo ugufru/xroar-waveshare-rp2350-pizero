@@ -165,6 +165,20 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
 - **Long work is done in parts** (`TXTC_MORE`): one file, then the ROM's delay, so
   the picture and sound go on.
 
+## RENAME and COPY (PIZERO-357, 358)
+
+`src/copy_command.h`, with the card behind `struct copy_env`.
+
+- **A second argument after TO** (`two` in `struct txtc`): the token is `$A5`. The
+  first string is copied out before the second is evaluated. It may be a number,
+  a drive; `$06` says which it was **[T]**.
+- **Plain names with a disk on both sides go back to the ROM**, wildcards and
+  `TO 0` excepted. The ROM's COPY uses BASIC's free memory; ours does not.
+- **A copy into a disk** writes its data to free granules, then the FAT, then the
+  directory entry (`rsdos_plan_file`, `rsdos_commit_file`). It is refused with
+  `?AO ERROR` while a file is open on that disk, because Disk BASIC then has its
+  own copy of the FAT. With none open it reads the FAT again **[T]**.
+
 ## EDIT (PIZERO-378)
 
 - **A ROM command can be shared by what follows it.** `EDIT 10` is Extended

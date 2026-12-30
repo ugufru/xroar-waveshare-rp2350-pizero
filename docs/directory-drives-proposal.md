@@ -75,7 +75,7 @@ there is nothing new to keep track of, and `LOAD"X"` and `LOAD"X:0"` agree.
 | `LOAD LOADM MERGE SAVE SAVEM` | the ROM's, on our file routines | the ROM's |
 | `OPEN CLOSE PRINT# INPUT# GET PUT` and so on | the ROM's, on our file routines | the ROM's |
 | `KILL`, `RENAME` | ours | the ROM's |
-| `COPY` | ours between folders | the ROM's; mixed: see PIZERO-358 |
+| `COPY` | ours | the ROM's between plain names; ours in or out of a folder, for wildcards and for `TO 0` |
 | `DSKINI BACKUP DSKO$` | refused, nothing touched | the ROM's |
 
 **`RUN"X"`** looks for a BASIC program first, so existing programs that chain with

@@ -40,6 +40,7 @@ extern "C" {
 #include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
 #include "dir_command.h"        // PIZERO-359: DIR, host-tested
 #include "soak_log.h"           // PIZERO-379: reading the log that is running
+#include "copy_command.h"       // PIZERO-357, 358: RENAME and COPY, host-tested
 #include "decb_steps.h"         // PIZERO-350: LOAD from a folder, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
@@ -2094,6 +2095,52 @@ static bool ff_writing(void *f, const char *path) { return !strcasecmp(((struct 
 
 const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_is_folder, ff_first }, ff_open, ff_read, ff_close,
     ff_locked, ff_create, ff_write, ff_finish, ff_writing };
+
+// ---- COPY and RENAME (PIZERO-357, 358, copy_command.h) ----
+
+static bool cp_is_disk(unsigned d) { return d < COCO_NDRIVE && g_dsk_open[d] && !g_dsk_dir(d); }
+
+static bool cp_next(const char *folder, const char *pattern, const char *after, char *name, size_t n) {
+    struct ws { DIR d; FILINFO fi; } *w = (struct ws *)malloc(sizeof(struct ws));
+    if (!w) return false;
+    name[0] = 0;
+    if (f_opendir(&w->d, folder) == FR_OK) {
+        while (f_readdir(&w->d, &w->fi) == FR_OK && w->fi.fname[0]) {
+            const char *f = w->fi.fname;
+            if (f[0] == '.' || (w->fi.fattrib & (AM_DIR | AM_HID | AM_SYS)) || strlen(f) >= n) continue;
+            if (dirc_match(pattern, f) && strcasecmp(f, after) > 0 && (!name[0] || strcasecmp(f, name) < 0)) strcpy(name, f);
+        }
+        f_closedir(&w->d);
+    }
+    free(w);
+    return name[0] != 0;
+}
+
+// Is it, or something in it, what a drive holds or goes back to?
+static bool in_a_drive(const char *path) {
+    size_t l = strlen(path);
+    for (unsigned d = 0; d < COCO_NDRIVE; d++) {
+        const char *at[2] = { g_dsk_open[d] ? g_dsk_path[d] : nullptr, g_drive_home[d] ? g_drive_home[d] + 1 : nullptr };
+        for (const char *p : at) if (p && !strncasecmp(p, path, l) && (!p[l] || p[l] == '/')) return true;
+    }
+    return false;
+}
+
+static int cp_rename(const char *from, const char *to) {
+    if (in_a_drive(from) || !strcasecmp(from, "0:/coco")) return BASIC_E_AO;
+    FRESULT fr = f_rename(from, to);
+    Serial.printf("[file] %s renamed %s (%d)\r\n", from, to, fr);
+    switch (fr) {
+    case FR_OK:           return 0;
+    case FR_LOCKED:       return BASIC_E_AO;
+    case FR_EXIST:        return COPY_E_AE;
+    case FR_INVALID_NAME: return DECBS_E_FN;
+    default:              return BASIC_E_IO;
+    }
+}
+
+const struct copy_env coco_boot_copy = { &coco_boot_files, cp_is_disk, coco_boot_drive_protected, dsk_read_cb, dsk_write_cb,
+    cp_next, cp_rename };
 
 // ---- CD (PIZERO-365, 372): go somewhere, by putting it in the drive ----
 

@@ -220,6 +220,9 @@ int coco_boot_kill(const char *here, const char *name, bool *for_good, unsigned 
 // PIZERO-350: the card, for Disk BASIC's file routines (decb_steps.h).
 struct decbs_card;
 extern const struct decbs_card coco_boot_files;
+// PIZERO-357, 358: and for COPY and RENAME (copy_command.h).
+struct copy_env;
+extern const struct copy_env coco_boot_copy;
 // PIZERO-359: where DIR's names come from (dir_command.h), and the size of the
 // memory it wants as its context.
 struct dirc_src;

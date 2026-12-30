@@ -202,8 +202,11 @@ wildcards (the first match), and files of any size. `SAVE`, `SAVEM` and `OPEN"O"
 ordinary files on the card, by the same names. Saving over a file moves the old one to `/coco/trash`. **W** in
 **F12** locks a folder. `KILL"OLD.BAS"` moves a file to
 `/coco/trash`, and `KILL"*.BAK"` shows how many match and asks first (in a program it does not ask). Killing a
-file that is in the trash deletes it for good, so `KILL"/COCO/TRASH/*"` empties it. `RENAME` and `COPY` do not
-work in a folder yet.
+file that is in the trash deletes it for good, so `KILL"/COCO/TRASH/*"` empties it.
+`RENAME"A.BAS" TO "B.BAS"` renames, and `RENAME"A.BAS" TO "GAMES"` moves the file into that folder; it renames
+and moves folders too. `COPY` takes a new name, a folder or a drive number after `TO`, and either side can be a
+folder or the inside of a `.DSK`: `COPY"*:1" TO 0` copies everything on the disk in drive 1 to where you are,
+after asking. Neither writes over a file that is already there (`?AE ERROR`).
 `EDIT"NOTES"` opens `NOTES.TXT` in the text editor, new if there is none; **Ctrl-S** saves and **ESC** goes
 back to BASIC. The limit is 4K. It works inside a `.DSK` too, unless the disk is
 read-only or a program has a file open on it; then you can only look. In `/coco/log`, a bigger file shows its
