@@ -917,7 +917,8 @@ static void csg_bus_write(uint8_t d) {
 // coco_fastbus.h). Zero tops until coco_machine_init, so every access goes
 // through coco_mem_cycle until RAM and ROM exist. fastbus_sync must follow
 // every change to RAM, ROM, the cartridge pointer or the SAM's TY bit.
-static void commands_attach(void);
+static void commands_new_cpu(void);
+static void commands_forget(void);
 extern "C" { struct coco_fastbus coco_fastbus; }
 static const uint8_t k_open_bus = 0xFF;   // no cartridge: reads float high
 
@@ -1719,7 +1720,7 @@ static _Bool coco3_init(const uint8_t *rom) {
     struct part *p = part_create("MC6809", NULL);
     if (!p) return 0;
     g_m.cpu = (struct MC6809 *)p;
-    commands_attach();                           // PIZERO-349
+    commands_new_cpu();                          // PIZERO-349
 
     p = part_create("MC6821", NULL);
     if (!p) return 0;
@@ -1802,7 +1803,7 @@ extern "C" _Bool coco_machine_init(const uint8_t *rom, size_t rom_len) {
     p = part_create("MC6809", NULL);
     if (!p) return 0;
     g_m.cpu = (struct MC6809 *)p;
-    commands_attach();                           // PIZERO-349
+    commands_new_cpu();                          // PIZERO-349
     g_m.cpu->mem_cycle = DELEGATE_AS2(void, bool, uint16, coco_mem_cycle, g_m.cpu);
 #ifdef FDC_TRACE
     g_m.cpu->debug_cpu.instruction_hook = DELEGATE_AS0(void, pc_trace_hook, g_m.cpu);
@@ -2569,9 +2570,19 @@ extern "C" void coco_machine_set_gime_timer(bool on) {
 // too: the palette, the GIME timer and the FDC's registers.
 // PIZERO-349: our own commands. The core calls guest_landed when a jump, call
 // or return lands in the 2 KB that holds BASIC's statement routine.
-static const struct basic_word *g_cmd_words;
-static int g_cmd_n;
-static coco_command_fn g_cmd_fn;
+static const struct basic_commands *g_cmds;      // stays set once given
+static bool g_cmds_on, g_cmd_active;
+
+static void commands_attach(void) {
+#ifdef CPU_TRAPS
+    if (g_m.cpu) g_m.cpu->trap_blocks = (g_cmds_on || g_cmd_active) ? UINT32_C(1) << (BASIC_STATEMENT >> 11) : 0;
+#endif
+}
+
+static void commands_forget(void) {              // the machine is being reset
+    if (g_cmd_active) g_cmds->cancel();
+    g_cmd_active = false;
+}
 
 #ifdef CPU_TRAPS
 // What the 6809 would read at `a`, with no side effect; $FF for I/O.
@@ -2587,34 +2598,50 @@ static uint8_t guest_peek(uint16_t a) {
     return 0xFF;
 }
 
+// The other way: RAM only.
+static void guest_poke(uint16_t a, uint8_t v) {
+#ifdef COCO_FASTBUS_PAGES
+    uint8_t *page = coco_fastbus.wr[a >> 13];
+    if (page && a < coco_fastbus.page_top) { page[a & 0x1FFF] = v; return; }
+    if (g_c3) return;
+#endif
+    if (a < 0x8000 || (g_m.sam_ty && a < 0xFF00)) g_m.ram[a] = v;
+}
+
 static void guest_landed(struct MC6809 *cpu) {
-    if (cpu->reg_pc != BASIC_STATEMENT) return;
+    if (cpu->reg_pc != BASIC_STATEMENT && cpu->reg_pc != BASIC_RETURN) return;
     static const uint8_t want[] = BASIC_STATEMENT_BYTES;
     for (unsigned i = 0; i < sizeof want; i++)
         if (guest_peek((uint16_t)(BASIC_STATEMENT + i)) != want[i]) return;
-    uint16_t args, at = (uint16_t)(guest_peek(BASIC_CHARAD) << 8 | guest_peek(BASIC_CHARAD + 1));
-    int id = basic_word_match(g_cmd_words, g_cmd_n, guest_peek, at, &args);
-    if (id && g_cmd_fn(id)) cpu->halt = 1;           // reset clears it
+    struct basic_ctx c;
+    c.peek = guest_peek; c.poke = guest_poke;
+    c.pc = cpu->reg_pc; c.s = cpu->reg_s; c.x = cpu->reg_x;
+    c.a = (uint8_t)(cpu->reg_d >> 8); c.b = (uint8_t)cpu->reg_d;
+    int r = basic_landed(g_cmds, g_cmds_on, &g_cmd_active, &c);
+    if (!g_cmds_on && !g_cmd_active) commands_attach();
+    if (r == BASIC_HOLD) cpu->halt = 1;              // reset clears it
+    if (r != BASIC_RUN) return;
+    cpu->reg_pc = c.pc; cpu->reg_s = c.s; cpu->reg_x = c.x;
+    cpu->reg_d = (uint16_t)(c.a << 8 | c.b);
 }
 #endif
 
-static void commands_attach(void) {
+static void commands_new_cpu(void) {
 #ifdef CPU_TRAPS
-    if (!g_m.cpu) return;
     g_m.cpu->trap_fn = guest_landed;
-    g_m.cpu->trap_blocks = g_cmd_fn ? UINT32_C(1) << (BASIC_STATEMENT >> 11) : 0;
 #endif
+    commands_attach();
 }
 
-extern "C" void coco_machine_set_commands(const struct basic_word *words, int n, coco_command_fn fn) {
-    g_cmd_words = words;
-    g_cmd_n = n;
-    g_cmd_fn = fn;
+extern "C" void coco_machine_set_commands(const struct basic_commands *k) {
+    if (k) g_cmds = k;
+    g_cmds_on = k != nullptr;                    // one in progress still finishes
     commands_attach();
 }
 
 extern "C" void coco_machine_cold_reset(void) {
     if (!g_m.cpu) return;
+    commands_forget();                           // PIZERO-349
     coco_machine_release_all_keys();
     if (g_c3) {
         // PIZERO-133: the GIME's reset clears INIT0, so the MMU is off and
@@ -2677,6 +2704,7 @@ extern "C" void coco_machine_cold_reset(void) {
 // them again, as at boot.
 extern "C" void coco_machine_shutdown(void) {
     if (!g_m.cpu) return;
+    commands_forget();                           // PIZERO-349
     coco_machine_release_all_keys();
 #ifdef GIME_TIMER
     if (g_gime_event_ready && event_queued(&g_gime_event)) event_dequeue(&g_gime_event);

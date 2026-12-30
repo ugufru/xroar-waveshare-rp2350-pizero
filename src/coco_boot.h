@@ -202,6 +202,12 @@ struct coco_rom_status {
 };
 const struct coco_rom_status *coco_boot_rom_status(void);
 
+// PIZERO-359: where DIR's names come from (dir_command.h), and the size of the
+// memory it wants as its context.
+struct dirc_src;
+extern const struct dirc_src coco_boot_dir_src;
+extern const size_t coco_boot_dir_ctx_size;
+
 #ifdef __cplusplus
 }
 #endif

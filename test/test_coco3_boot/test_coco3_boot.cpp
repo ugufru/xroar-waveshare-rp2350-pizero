@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "../../lib/coco_machine/src/basic_words.h"
+#include "../../src/dir_command.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -827,6 +828,163 @@ static void test_basic_commands(void) {
     bc_check("CD\"GAMES\"", "", "?SN ERROR");             // as a real CoCo
 }
 
+// PIZERO-359: our DIR, run by the same code as the board, over the real ROMs.
+// Drive 0 is a made-up folder, drive 1 a disk image.
+struct fake_file { const char *name; uint32_t size; uint8_t kind; };
+static struct fake_file g_ff[100];
+static int g_ff_n, g_ff_i, g_ff_kinds, g_ff_opens;
+static struct dirc_dsk g_ff_dsk;
+static bool g_ff_img;
+static uint8_t g_dimg[35][18][256];
+
+static int dimg_read(void *, unsigned t, unsigned s, uint8_t out[256]) { memcpy(out, g_dimg[t][s - 1], 256); return 0; }
+static int ff_open(void *, unsigned drive, const char *arg, char *title, size_t tn, char *pat, size_t pn) {
+    g_ff_i = 0;
+    g_ff_img = drive == 1;
+    if (drive > 1) return drive == 2 ? DIRC_EMPTY : BASIC_E_IO;
+    g_ff_opens++;
+    if (g_ff_img) {
+        g_ff_dsk.read = dimg_read; g_ff_dsk.path = "/COCO/DSK/TEST.DSK";
+        return dirc_dsk_open(&g_ff_dsk, drive, arg, title, tn, pat, pn);
+    }
+    snprintf(title, tn, "/coco/basic"); snprintf(pat, pn, "%s", arg);
+    return 0;
+}
+static bool ff_rewind(void *) { g_ff_i = 0; return g_ff_img ? dirc_dsk_rewind(&g_ff_dsk) : true; }
+static int ff_next(void *, struct dirc_item *it) {
+    if (g_ff_img) return dirc_dsk_next(&g_ff_dsk, it);
+    if (g_ff_i == g_ff_n) return 0;
+    const struct fake_file *f = &g_ff[g_ff_i++];
+    snprintf(it->name, sizeof it->name, "%s", f->name);
+    it->size = f->size; it->kind = f->kind == DIRC_FOLDER ? DIRC_FOLDER : DIRC_UNKNOWN;
+    return 1;
+}
+static void ff_kind(void *, struct dirc_item *it) {
+    g_ff_kinds++;
+    for (int i = 0; i < g_ff_n; i++) if (!strcmp(g_ff[i].name, it->name)) it->kind = g_ff[i].kind;
+}
+static long ff_free(void *) { return g_ff_img ? dirc_dsk_free(&g_ff_dsk) : -1; }
+static void ff_close(void *) { g_ff_opens--; }
+static const struct dirc_src k_ff = { ff_open, ff_rewind, ff_next, ff_kind, ff_free, ff_close };
+
+static struct dirc g_dc;
+static bool g_dc_active;
+static int g_dc_cancels;
+static uint8_t dc_peek(uint16_t a) { return lmem(a); }
+static int dc_start(int, struct basic_ctx *c) { dirc_begin(&g_dc, &k_ff, NULL, c->peek(0x095A), true); return BASIC_RUN; }
+static bool dc_step(struct basic_ctx *c) { return dirc_step(&g_dc, c); }
+static void dc_cancel(void) { dirc_close(&g_dc); g_dc_cancels++; }
+static const struct basic_word k_dc_words[] = { { "\xCE", 1 } };
+static const struct basic_commands k_dc = { k_dc_words, 1, dc_start, dc_step, dc_cancel };
+
+static void dc_landed(void) {
+    struct c3_regs r;
+    c3_regs(&r);
+    struct basic_ctx c;
+    c.peek = dc_peek; c.poke = lpoke;
+    c.pc = r.pc; c.s = r.s; c.x = r.x; c.a = r.a; c.b = r.b;
+    if (basic_landed(&k_dc, true, &g_dc_active, &c) != BASIC_RUN) return;
+    r.pc = c.pc; r.s = c.s; r.x = c.x; r.a = c.a; r.b = c.b;
+    c3_set_regs(&r);
+}
+static void dc_show(const char *cmd) { type("CLS\n"); type(cmd); type("\n"); run_fields(150); printf("  %s\n", cmd); print_screen(); }
+static void dc_ff(const char *name, uint32_t size, uint8_t kind) { g_ff[g_ff_n++] = { name, size, kind }; }
+#define SEES(s) TEST_ASSERT_TRUE_MESSAGE(screen_has(s), s)
+#define SEES_NOT(s) TEST_ASSERT_FALSE_MESSAGE(screen_has(s), s)
+
+static void test_dir_command(void) {
+    static uint8_t dos[8192];
+    const char *dir = getenv("COCO_ROM_DIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/disk11.rom", dir ? dir : "");
+    FILE *fp = fopen(path, "rb");
+    size_t n = fp ? fread(dos, 1, sizeof dos, fp) : 0;
+    if (fp) fclose(fp);
+    if (!load_rom() || n != sizeof dos) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom and disk11.rom");
+    memset(g_img, 0xFF, sizeof g_img);
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    c3_set_disk(dos, img_read);
+    run_fields(240);
+    g_dc_active = false; g_ff_n = g_ff_opens = g_dc_cancels = 0;
+    c3_set_traps(1u << (BASIC_STATEMENT >> 11), dc_landed);
+
+    dc_ff("zaxxon.bin", 24000, DIRC_PROGRAM);
+    dc_ff("notes.txt", 1025, DIRC_TEXT);
+    dc_ff("Games", 0, DIRC_FOLDER);
+    dc_ff("adventure.bas", 12288, DIRC_BASIC);
+    dc_ff("bach.dsk", 161280, DIRC_DISK);
+    dc_ff("empty", 0, DIRC_DATA);
+    dc_ff("my favourite recipes for soup.txt", 5000, DIRC_TEXT);
+    dc_show("DIR");
+    char row[33];
+    static const char *const want[] = { "/COCO/BASIC", "GAMES             FOLDER", "ADVENTURE         BASIC     12K",
+        "BACH.DSK          DISK     158K", "EMPTY             DATA       0K", "MY FAVOURITE RECIPES FOR SOUP.T",
+        "XT                TEXT       5K", "NOTES.TXT         TEXT       2K", "ZAXXON            PROGRAM   24K", "6 FILES, 1 FOLDER", "OK" };
+    for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) {
+        screen_row((int)i + 2, row);
+        for (int k = 31; k >= 0 && row[k] == ' '; k--) row[k] = 0;
+        TEST_ASSERT_EQUAL_STRING(want[i], row);
+    }
+    TEST_ASSERT_EQUAL_INT(0, g_ff_opens);
+    dc_show("DIR\"*.TXT\"");      SEES("NOTES.TXT"); SEES("2 FILES"); SEES_NOT("ZAXXON");
+    dc_show("A$=\"Z\":DIR A$+\"*\":PRINT\"NEXT\""); SEES("1 FILE"); SEES_NOT("1 FILES"); SEES("ZAXXON"); SEES("NEXT");
+    dc_show("DIR\"NOPE\"");        SEES("?NE ERROR");
+    dc_show("DIR 0");              SEES("ADVENTURE");
+    dc_show("DIR 2:PRINT\"NEXT\""); SEES("DRIVE 2 IS EMPTY"); SEES("NEXT");
+    dc_show("DIR 3");              SEES("?IO ERROR");
+    dc_show("DIR 7");              SEES("?DN ERROR");
+    dc_show("DIR\"*\"X");          SEES("?SN ERROR"); SEES_NOT("ZAXXON");
+    dc_show("IF 1=1 THEN DIR ELSE PRINT\"NO\""); SEES("6 FILES"); SEES_NOT("NO ");
+    TEST_ASSERT_EQUAL_INT(0, g_ff_opens);
+
+    // A disk image: 20 files, one deleted, 20 granules used.
+    memset(g_dimg, 0xFF, sizeof g_dimg);
+    memset(g_dimg[17][1], 0, 256); memset(g_dimg[17][1], 0xFF, 68);
+    for (int i = 0; i < 20; i++) {
+        uint8_t *e = g_dimg[17][2 + i / 8] + 32 * (i % 8);
+        memset(e, 0, 32); snprintf((char *)e, 12, "FILE%-4dBAS", 20 - i);
+        e[11] = 0; e[13] = (uint8_t)i; e[14] = 1; e[15] = 0;
+        g_dimg[17][1][i] = 0xC4;                           // four sectors: 1K
+    }
+    g_dimg[17][2][0] = 0;
+    dc_show("DIR 1");
+    SEES("DRIVE 1  /COCO/DSK/TEST.DSK"); SEES("19 FILES  ANY KEY FOR MORE"); SEES("FILE1             BASIC      1K");
+    type(" "); run_fields(100); print_screen();
+    SEES("19 FILES, 108K FREE"); SEES_NOT("ANY KEY"); SEES("FILE9  ");
+
+    // Every one of 90 names, once, in order, however long the list is.
+    static char many[90][12];
+    g_ff_n = 0;
+    for (int i = 0; i < 90; i++) { snprintf(many[i], 12, "N%02d.TXT", i * 37 % 90); dc_ff(many[i], 1, DIRC_TEXT); }
+    g_ff_kinds = 0;
+    type("CLS\nDIR\n"); run_fields(150);
+    SEES("90 FILES  ANY KEY FOR MORE"); SEES("/COCO/BASIC"); SEES("N13.TXT"); SEES_NOT("N14.TXT");
+    TEST_ASSERT_TRUE(g_ff_kinds <= 15);                    // only what is shown is opened
+    type(" "); run_fields(150); SEES("N14.TXT"); SEES("N28.TXT"); SEES_NOT("N29.TXT"); SEES("90 FILES  ANY KEY");
+    type(" "); run_fields(150); SEES("N43.TXT"); TEST_ASSERT_EQUAL_INT(1, g_ff_opens);
+    print_screen();
+    c3_key(2, 6, 1); run_fields(5); c3_key(2, 6, 0); run_fields(60);                  // BREAK
+    type("CLS\nPRINT 6*7\n"); SEES(" 42");
+    TEST_ASSERT_EQUAL_INT(0, g_ff_opens);
+    // In a program it does not stop, and its 90 lines all pass.
+    type("NEW\n10 DIR\n20 PRINT\"DONE\"\n");
+    g_ff_kinds = 0;
+    type("RUN\n"); run_fields(700); print_screen();
+    SEES("DONE"); SEES("90 FILES"); SEES("N89.TXT");
+    TEST_ASSERT_EQUAL_INT(90, g_ff_kinds);
+    // BREAK part way leaves nothing behind.
+    type("RUN\n"); run_fields(30);
+    c3_key(2, 6, 1); run_fields(20); c3_key(2, 6, 0); run_fields(30); print_screen();
+    SEES("BREAK IN 10");
+    type("CLS\nPRINT 6*7\n"); SEES(" 42");
+    TEST_ASSERT_EQUAL_INT(0, g_ff_opens);
+    // 80 columns: as wide as it can be, and it says so in the width used.
+    type("WIDTH 80\nDIR\n"); run_fields(150);
+    TEST_ASSERT_EQUAL_UINT8(80, g_dc.cols); TEST_ASSERT_EQUAL_UINT8(24, g_dc.rows);
+    TEST_ASSERT_EQUAL_UINT8(DC_KEY, g_dc.step);
+    c3_set_traps(0, NULL);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_row_skip);
@@ -838,5 +996,6 @@ int main(int, char **) {
     RUN_TEST(test_directory_drive);
     RUN_TEST(test_decb_routes);
     RUN_TEST(test_basic_commands);
+    RUN_TEST(test_dir_command);
     return UNITY_END();
 }

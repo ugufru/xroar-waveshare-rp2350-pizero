@@ -111,14 +111,12 @@ void coco_machine_palette_set_default(const uint16_t *rgb565, uint16_t mask);
  * SAM reset), keeping the installed cartridge, disk reader and drives. */
 void coco_machine_cold_reset(void);
 
-/* PIZERO-349: commands of our own in BASIC, the ROMs unchanged (CPU_TRAPS
- * builds only; otherwise this does nothing). fn(id) is called part way through
- * a frame when BASIC reaches one of the words, so it must be quick and must not
- * reset the machine. True holds the 6809 where it is until the next reset;
- * false leaves the statement to BASIC. words must stay valid. */
-struct basic_word;
-typedef _Bool (*coco_command_fn)(int id);
-void coco_machine_set_commands(const struct basic_word *words, int n, coco_command_fn fn);
+/* PIZERO-349: commands of our own in BASIC, the ROMs unchanged (basic_words.h;
+ * CPU_TRAPS builds only, otherwise this does nothing). Its functions are called
+ * part way through a frame, so they must be quick and must not reset the
+ * machine. NULL turns the commands off. k must stay valid. */
+struct basic_commands;
+void coco_machine_set_commands(const struct basic_commands *k);
 
 /* Floppy disk callback. drive/track/sector identify the requested sector.
  * Write 256 bytes into `out256`. Return 0 on success, COCO_DISK_NOT_READY

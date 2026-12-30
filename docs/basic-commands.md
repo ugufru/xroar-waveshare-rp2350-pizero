@@ -122,6 +122,23 @@ when BASIC still does most of the work: LOAD, SAVE, OPEN and PRINT# share four o
 them, and the name parser, in `docs/decb-file-routines.md`. Which commands go which
 way, and why, is in [`directory-drives-proposal.md`](directory-drives-proposal.md).
 
+## DIR (PIZERO-359)
+
+The first command with arguments and ROM calls on the board. `src/dir_command.h` is
+the command, `basic_landed` and `struct basic_commands` (`basic_words.h`) run any
+command a step at a time, and `coco_boot.cpp` (`coco_boot_dir_src`) reads the card.
+What it taught us:
+
+- **Take any argument with `$B156`**, then look at `$06`: not zero is a string, and
+  `$B654` gives X and B; zero is a number, and `$B70E` gives B **[T]**.
+- **Wait for a key with `$A171`** and check for BREAK with `$A549`, which does not
+  come back if BREAK is down **[T]**. `$68` is `$FF` at the prompt **[T]**.
+- **Spread card work out.** Opening a few files in one frame took 33 ms. Call the
+  ROM's delay, `$A7D3` with X (8 cycles each), between them: 60 fps on the board,
+  with a late frame or two as a listing opens.
+- **Keep memory on the heap and give it back in `cancel`**: BREAK, an error or a
+  reset can end a command at any ROM call **[T]**.
+
 ## Commands that are not about disks
 
 | Command | Does | State |

@@ -120,6 +120,7 @@ extern "C" {
 }
 
 #include "coco_boot.h"
+#include "dir_command.h"       // PIZERO-359
 #include "dsk_catalog.h"   // PIZERO-81a
 #include "disk_overlay.h"  // PIZERO-81/114: F12 disk drives overlay
 #include "rsdos_dir.h"     // PIZERO-81d: find the program to run on a disk
@@ -1692,9 +1693,13 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1 };
-static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART } };
-static bool basic_command(int id);
+enum { BW_RESTART = 1, BW_DIR };
+static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR } };
+static int  basic_start(int id, struct basic_ctx *c);
+static bool basic_step(struct basic_ctx *c);
+static void basic_cancel(void);
+static const struct basic_commands k_basic_commands = {
+    k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_start, basic_step, basic_cancel };
 
 // PIZERO-145: put every setting into effect. Called at boot and again
 // whenever settings.txt is re-read (the on-screen editor, PIZERO-146).
@@ -1717,8 +1722,7 @@ static void settings_apply(void) {
     coco_machine_set_gime_timer(st->gime_timer);
     coco_machine_set_font(st->font);          // PIZERO-166
     coco_machine_set_lowercase(st->lowercase);
-    coco_machine_set_commands(k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0],
-                              st->basic_commands ? basic_command : nullptr);   // PIZERO-349
+    coco_machine_set_commands(st->basic_commands ? &k_basic_commands : nullptr);   // PIZERO-349
     coco_machine_palette_set_default(st->color_set ? st->color : nullptr, st->color_set);
     dvi_sio_tmds_encode = st->video_hw_encode;   // PIZERO-175: from the next scanline
     Serial.printf("[settings] machine=%s sn76489=%s coco_psg=%s symphony12=%s orchestra90=%s midi_pak=%s usb_audio=%s/%ddB sound_sources=%s joystick_quiet=%s volume=%u audio_lowpass=%u artifact_colors=%s gime_palette=%s gime_timer=%s "
@@ -1939,13 +1943,34 @@ static bool disk_run_command(char *out, size_t out_sz) {
     return false;
 }
 
-static bool basic_command(int id) {
-    if (id != BW_RESTART) return false;
-    // PIZERO-374: CTRL-ESC's reboot, without the question. loop() does it
-    // before the next frame. If it cannot, BASIC says ?SN ERROR.
+static struct dirc *g_dirc;                       // DIR's memory, while it runs
+
+static int basic_start(int id, struct basic_ctx *c) {
+    if (id == BW_DIR) {                           // PIZERO-359
+        // In one piece, with the card's half behind it. No memory: the ROM's DIR.
+        g_dirc = (struct dirc *)malloc(sizeof *g_dirc + coco_boot_dir_ctx_size);
+        if (!g_dirc) { Serial.print("[dir] no memory for DIR: the ROM's own\r\n"); return BASIC_LEAVE; }
+        dirc_begin(g_dirc, &coco_boot_dir_src, g_dirc + 1, c->peek(0x095A) & 3, IS_COCO3());
+        return BASIC_RUN;
+    }
+    // PIZERO-374: RESTART is CTRL-ESC's reboot, without the question. loop()
+    // does it before the next frame. If it cannot, BASIC says ?SN ERROR.
     char why[48] = "";
-    if (overlay_launch_request(CAT_DSK, "", why, sizeof why)) return true;
+    if (overlay_launch_request(CAT_DSK, "", why, sizeof why)) return BASIC_HOLD;
     Serial.printf("[restart] %s\r\n", why);
+    return BASIC_LEAVE;
+}
+
+static void basic_cancel(void) {
+    if (!g_dirc) return;
+    dirc_close(g_dirc);
+    free(g_dirc);
+    g_dirc = nullptr;
+}
+
+static bool basic_step(struct basic_ctx *c) {
+    if (dirc_step(g_dirc, c)) return true;
+    basic_cancel();
     return false;
 }
 

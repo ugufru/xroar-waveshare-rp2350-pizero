@@ -38,6 +38,7 @@ extern "C" {
 #include "dmk.h"                // PIZERO-320: DMK images, host-tested
 #include "drive_browse.h"       // PIZERO-293: card paths, host-tested
 #include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
+#include "dir_command.h"        // PIZERO-359: DIR, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
 #include "png_write.h"          // PIZERO-165, host-tested
@@ -1815,6 +1816,104 @@ extern "C" void HOT_FUNC(coco_boot_blit_vdg_pizero8)(uint8_t *fb, uint16_t *pal5
 
 extern "C" const uint8_t font_6847t1[];   // 128 glyphs x 12 rows
 extern "C" const uint8_t font_6847t2[];   // PIZERO-166: the card draws with ours
+
+// ---- DIR's names (PIZERO-359, dir_command.h): the folder or disk in a drive ----
+
+struct dir_ctx {
+    bool img, listing;              // a disk image; a folder being read
+    unsigned drive;
+    struct dirc_dsk dsk;
+    DIR dir;
+    FILINFO fi;
+    FIL f;
+    uint8_t head[512];
+    char path[DIRC_NAME], tmp[DIRC_NAME + 96];
+};
+
+static int dir_dsk_read(void *ctx, unsigned track, unsigned sector, uint8_t out[256]) {
+    return coco_boot_disk_read_sector(((struct dir_ctx *)ctx)->drive, track, sector, out);
+}
+
+static int dir_open(void *ctx, unsigned d, const char *arg, char *title, size_t title_n, char *pattern, size_t pattern_n) {
+    struct dir_ctx *k = (struct dir_ctx *)ctx;
+    memset(k, 0, sizeof *k);
+    k->drive = d;
+    if (!g_dsk_dir(d) && arg[0] != '/') {
+        if (!g_dsk_open[d]) return DIRC_EMPTY;
+        k->img = true;
+        k->dsk.read = dir_dsk_read; k->dsk.read_ctx = k; k->dsk.path = g_dsk_path[d] + 2;
+        return dirc_dsk_open(&k->dsk, d, arg, title, title_n, pattern, pattern_n);
+    }
+    // "GAMES" is a folder if there is one, else a name; "GAMES/Z*" is both.
+    // A leading / starts from the top of the card, whatever the drive holds.
+    pattern[0] = 0;
+    const char *base = arg[0] == '/' ? "0:/" : g_dsk_path[d];
+    while (*arg == '/') arg++;
+    int n = arg[0] ? (brw_join(base, arg, k->path, sizeof k->path) ? 1 : -1)
+                   : snprintf(k->path, sizeof k->path, "%s", base);
+    if (n < 0) return BASIC_E_NE;
+    size_t len = strlen(k->path);
+    if (len > 3 && k->path[len - 1] == '/') k->path[len - 1] = 0;
+    if (arg[0] && (dirc_is_pattern(k->path) || f_stat(k->path, &k->fi) != FR_OK || !(k->fi.fattrib & AM_DIR))) {
+        const char *name = strrchr(k->path, '/') + 1;
+        if (strlen(name) >= pattern_n) return BASIC_E_NE;
+        strcpy(pattern, name);
+        brw_up(k->path);
+    }
+    FRESULT fr = f_opendir(&k->dir, k->path);
+    if (fr != FR_OK) return fr == FR_NO_PATH || fr == FR_NO_FILE || fr == FR_INVALID_NAME ? BASIC_E_NE : BASIC_E_IO;
+    k->listing = true;
+    snprintf(title, title_n, "%s", k->path + 2);
+    return 0;
+}
+
+static bool dir_rewind(void *ctx) {
+    struct dir_ctx *k = (struct dir_ctx *)ctx;
+    return k->img ? dirc_dsk_rewind(&k->dsk) : f_rewinddir(&k->dir) == FR_OK;
+}
+
+static int dir_next(void *ctx, struct dirc_item *it) {
+    struct dir_ctx *k = (struct dir_ctx *)ctx;
+    if (k->img) return dirc_dsk_next(&k->dsk, it);
+    for (;;) {
+        if (f_readdir(&k->dir, &k->fi) != FR_OK) return -1;
+        if (!k->fi.fname[0]) return 0;
+        if (k->fi.fname[0] != '.' && !(k->fi.fattrib & (AM_HID | AM_SYS))) break;
+    }
+    snprintf(it->name, sizeof it->name, "%s", k->fi.fname);
+    it->size = k->fi.fsize > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)k->fi.fsize;
+    it->kind = (k->fi.fattrib & AM_DIR) ? DIRC_FOLDER : DIRC_UNKNOWN;
+    return 1;
+}
+
+static void dir_kind(void *ctx, struct dirc_item *it) {
+    struct dir_ctx *k = (struct dir_ctx *)ctx;
+    it->kind = DIRC_DATA;
+    if (!brw_join(k->path, it->name, k->tmp, sizeof k->tmp) || f_open(&k->f, k->tmp, FA_READ) != FR_OK) return;
+    uint8_t tail[5], type = DECB_T_DATA, ascii = DECB_BINARY;
+    UINT hn = 0, tn = 0;
+    bool ok = f_read(&k->f, k->head, sizeof k->head, &hn) == FR_OK;
+    if (ok && it->size >= 10) ok = f_lseek(&k->f, it->size - 5) == FR_OK && f_read(&k->f, tail, 5, &tn) == FR_OK;
+    f_close(&k->f);
+    char ext[3];
+    dirc_ext(it->name, ext);
+    if (ok) decb_sniff(k->head, (int)hn, tn == 5 ? tail : nullptr, it->size, ext, &type, &ascii);
+    it->kind = dirc_kind_of_type(type, ascii);
+}
+
+static long dir_free_k(void *ctx) {
+    struct dir_ctx *k = (struct dir_ctx *)ctx;
+    return k->img ? dirc_dsk_free(&k->dsk) : -1;               // counting a card's takes too long
+}
+
+static void dir_close(void *ctx) {
+    struct dir_ctx *k = (struct dir_ctx *)ctx;
+    if (k->listing) f_closedir(&k->dir);
+    k->listing = false;
+}
+
+const struct dirc_src coco_boot_dir_src = { dir_open, dir_rewind, dir_next, dir_kind, dir_free_k, dir_close };
+const size_t coco_boot_dir_ctx_size = sizeof(struct dir_ctx);
 
 #include "text_card.h"          // card_code / card_center_col, host-tested
 
