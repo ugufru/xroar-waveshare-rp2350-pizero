@@ -260,62 +260,47 @@ Good change-of-pace work between CoCo 3 stages. None waits on anything.
 - **Joystick on the header pins**: `PIZERO-50`, reusing the joystick API
   `PIZERO-13` built.
 
-## Storage & filesystem layer (direction set 2026-08-05)
+## Storage: files first (agreed 2026-12-29)
 
-The long-term storage model is a real filesystem with the 6809 side kept thin;
-floppy emulation becomes peripheral support (`PIZERO-79`). Writable `.DSK`
-drives shipped first (`PIZERO-66`), and they write synchronously because a SAVE
-costs at most 2.1 ms per sector and 6 ms per sync (so `PIZERO-65`, the deferred
-queue, closed as not needed).
+Files in folders on the card are the model, and the floppy is there for old software.
+No ROM is written or changed: the emulator steps in at BASIC's and Disk BASIC's own
+addresses. The design is [`directory-drives-proposal.md`](directory-drives-proposal.md);
+the methods are [`basic-commands.md`](basic-commands.md) and
+[`decb-file-routines.md`](decb-file-routines.md); what other systems did is
+[`disk-systems.md`](disk-systems.md).
 
-The chain, bottom to top: `PIZERO-70` (backend interface) → `PIZERO-71` (VFS)
-→ `PIZERO-72` (hypercall ABI, the contract and freeze point) → `PIZERO-73`
-(replacement cart ROM) → `PIZERO-74` (guest commands). Backends need only 70:
-`PIZERO-75` (RAM disk, build it early as the test target), `PIZERO-76`
-(DriveWire), `PIZERO-77`, `78` (deferred). `PIZERO-113` (power loss mid-write)
-matters now that the guest writes to the card. `PIZERO-69` (save-states) and
-`PIZERO-68` (DECB maintenance) are deferred.
-
-### Directory drives (agreed 2026-11-01)
-
-What BASIC sees goes the other way (`PIZERO-288`, done): an unmodified Disk
-BASIC reading a host directory through the emulated floppy, 8.3 names only,
-with the chain above kept for the Forth kernel and OS-9. The design and the
-ROM facts it rests on are in
-[`directory-drives-proposal.md`](directory-drives-proposal.md).
+Done: writable `.DSK` drives (`PIZERO-66`), file rules (`289`), read-only folder
+drives (`290`), F12's drives and card browser (`293`).
 
 In order:
 
-Done 2026-11-01: `PIZERO-294` (parsers read CR, LF and CRLF), `289` (Disk
-BASIC file rules), `295` (editor line endings), `296` (FILES lists text
-files), with `309`, `310`, `312`, `313` beside them.
+1. `PIZERO-349`: measure the step-ins on the board, then build them. The gate.
+2. `365` CD and `359` DIR.
+3. `364` names, with `350` LOAD and `351` LOADM.
+4. `372` going into a `.DSK`, and `369` RUN anything.
+5. `352` SAVE and `353` SAVEM.
+6. `356` KILL, `357` RENAME, `358` COPY, `366` MKDIR and RMDIR.
+7. `354` sequential and `355` record files.
+8. `373` start in a folder, `367` MOUNT, `361` and `360` the leftovers.
 
-Direction since 2026-12-29: writes go through `PIZERO-349`, where the emulator
-steps in for Disk BASIC's own file routines, ROMs unchanged. `PIZERO-348` mapped
-them (`docs/decb-file-routines.md`). If 349 works it replaces most of 291 and 292.
-Then a ticket per command: `350` LOAD, RUN, MERGE; `351` LOADM; `352` SAVE; `353`
-SAVEM; `354` sequential files; `355` record files; `356` KILL; `357` RENAME; `358`
-COPY; `359` DIR, reworked; `360` FREE; `361` the sector commands. Beyond Disk BASIC:
-`362` our own commands, `364` long names and paths, `365` CD,
-`366` MKDIR and RMDIR, `367` MOUNT, `369` RUNM. At the prompt, without the traps:
-`370` Tab completes file names, `371` brings back the last line. What other CoCo disk systems did
-(ADOS, HDB-DOS, SDC-DOS, DriveWire and more) is in
-[`disk-systems.md`](disk-systems.md), `PIZERO-368`.
+Other commands by the same method, not about storage: `374` RESTART, a good first
+one to build after 349.
 
-1. `PIZERO-291`: trace Disk BASIC's write order on hardware, the spec for
-   writes.
-2. `PIZERO-290`: read-only directory drives on the SD card. Done 2026-12-29,
-   on the board; `PIZERO-347` has the CoCo 2 check and a stack-depth question.
-3. `PIZERO-292`: writable directory drives.
-4. `PIZERO-293`: F12 is the four drives, with a card browser to fill them and
-   Ctrl-Esc to reboot. Done 2026-12-29. Then
-   `PIZERO-297` (unpack and pack a `.DSK`).
-6. Low priority, any order: `PIZERO-299` (boot flag), `300` (DIR listing),
-   `303` (delete, copy, info), `304` (`.DSK` check), `301` (hex editor),
-   `302` (detokenized listing), `298` (ZIP import).
+Not waiting on 349: `370` Tab completes file names, `371` brings back the last
+line, `347` (folder drives on a CoCo 2, and a stack-depth question).
 
-USB mass storage stays `PIZERO-78` (deferred): the SD card proves the
-backend, which is the only part USB changes.
+Low priority, any order: `297` (unpack and pack a `.DSK`), `299` (boot flag), `300`
+(DIR listing), `303` (delete, copy, info), `304` (`.DSK` check), `301` (hex editor),
+`302` (detokenized listing), `298` (ZIP import).
+
+Closed as superseded: `73`, `74` (a ROM of our own), `79`, and `291`, `292` (guessing
+files from sector writes).
+
+Beside BASIC, for the Forth kernel, OS-9 and other kinds of storage: `70` (backend
+interface) → `71` (file layer) → `72` (the call guests use). On `70`: `75` (RAM disk),
+`76` (DriveWire), `77` and `78` (network and USB, deferred). `113` (power loss
+mid-write) matters more once saves go to folders. `69` (save-states) and `68` are
+deferred.
 
 ## Fixes and checks still owed (low urgency)
 

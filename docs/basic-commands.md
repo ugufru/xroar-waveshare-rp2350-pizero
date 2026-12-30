@@ -91,6 +91,14 @@ compare of PC per instruction, or a check only where the CPU runs a JSR or JMP
 
 ## Command or routine?
 
-Trap the **command** here when the whole thing is ours: DIR, CD, MKDIR, MOUNT.
-Trap the **routines underneath** when BASIC still does most of the work: LOAD,
-SAVE, OPEN and PRINT# share four of them, in `docs/decb-file-routines.md`.
+Trap the **command** here when the whole thing is ours: DIR, CD, MKDIR, RMDIR,
+MOUNT, RUN, and KILL, RENAME and COPY in a folder. Trap the **routines underneath**
+when BASIC still does most of the work: LOAD, SAVE, OPEN and PRINT# share four of
+them, and the name parser, in `docs/decb-file-routines.md`. Which commands go which
+way, and why, is in [`directory-drives-proposal.md`](directory-drives-proposal.md).
+
+## Commands that are not about disks
+
+| Command | Does | State |
+| --- | --- | --- |
+| `RESTART` | Reboots the CoCo at once, with the drives as they are: Ctrl-Esc without the question (PIZERO-374) | The word is recognised **[T]**; the reboot is not built |

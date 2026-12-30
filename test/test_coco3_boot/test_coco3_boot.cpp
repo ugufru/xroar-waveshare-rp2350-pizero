@@ -662,8 +662,8 @@ static void test_decb_routes(void) {
 #define BC_PUTCHAR   0xA282   // print A
 
 struct bc_word { const char *text; int id; };             // as BASIC stores it: \xCE is DIR
-enum { BC_CD = 1, BC_MKDIR, BC_MOUNT, BC_DIR };
-static const struct bc_word k_bc[] = { { "CD", BC_CD }, { "MKDIR", BC_MKDIR }, { "MOUNT", BC_MOUNT }, { "\xCE", BC_DIR } };
+enum { BC_CD = 1, BC_MKDIR, BC_MOUNT, BC_DIR, BC_RESTART };
+static const struct bc_word k_bc[] = { { "CD", BC_CD }, { "MKDIR", BC_MKDIR }, { "MOUNT", BC_MOUNT }, { "\xCE", BC_DIR }, { "RESTART", BC_RESTART } };
 static struct { int id, step, num; char arg[64], out[80]; int outpos; } g_bc;
 static bool g_bc_dir;                                      // take DIR over, or leave it to the ROM
 static char g_bc_log[512];
@@ -784,6 +784,13 @@ static void test_basic_commands(void) {
     bc_check("PRINT 6*7", "", " 42");
     bc_check("CD\"A\"X", "1,0,A;", "?SN ERROR");
     bc_check("DIR", "4,0,;", "<4 >");
+    bc_check("RESTART", "5,0,;", "<5 >");                  // PIZERO-374; only recognised here
+    bc_check("IF 1=1 THEN RESTART", "5,0,;", "<5 >");
+    bc_check("RESTART=7:PRINT RESTART", "", " 7");
+    bc_check("RESTORE", "", "OK");
+    type("NEW\n10 RESTART\n");
+    bc_check("RUN", "5,0,;", "<5 >");
+    bc_check("LIST", "", "10 RESTART");
     type("NEW\n10 CD\"P\":MKDIR\"N\"\n20 PRINT\"DONE\"\n");
     bc_check("RUN", "1,0,P;2,0,N;", "DONE");
     bc_check("LIST", "", "10 CD\"P\":MKDIR\"N\"");
