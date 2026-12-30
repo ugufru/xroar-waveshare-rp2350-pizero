@@ -25,6 +25,7 @@
 #include "../../src/decb_steps.h"
 #include "../../src/copy_command.h"
 #include "../../src/folder_command.h"
+#include "../../src/run_command.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -1201,11 +1202,22 @@ static const struct folder_env k_fo = { &g_fo_card, ld_is_disk, fo_make, fo_remo
 static int k_mkdir(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return mkdir_run(&k_fo, c, a, r, n); }
 static int k_rmdir(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return rmdir_run(&k_fo, c, a, r, n); }
 
+// PIZERO-369: the real RUN. Any .DSK is g_img.
+static char g_cd[96];
+static int k_cd(struct basic_ctx *, unsigned d, const char *p) { snprintf(g_cd, sizeof g_cd, "%u %s", d, p); g_ld_here = NULL; return 0; }
+static const struct run_env k_run = { &k_env, k_cd };
+static int k_runit(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return run_run(&k_run, c, a, r, n); }
+
 static struct txtc g_kt;
 static int k_start(int id, struct basic_ctx *c) {
     if (g_krom) { g_krom = false; g_kwas++; return BASIC_LEAVE; }
-    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : k_rmdir); g_kt.yes = id == 3 ? k_copy : k_yes;
-    g_kt.two = id == 2 || id == 3;
+    if (id == 6) {
+        int r = run_start(c);
+        if (r == TXTC_LOADM) { basic_loadm_exec(c); return BASIC_ERROR; }
+        if (r) return BASIC_LEAVE;
+    }
+    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : id == 5 ? k_rmdir : k_runit); g_kt.yes = id == 3 ? k_copy : k_yes;
+    g_kt.two = id == 2 || id == 3; g_kt.tail = id == 6;
     g_fo_card = k_ld; g_fo_card.names.is_folder = fo_is_folder;
     memset(&g_cp, 0, sizeof g_cp); g_cp.env = &k_env;
     g_kt.at = c->at; g_kbegan = false;
@@ -1213,8 +1225,8 @@ static int k_start(int id, struct basic_ctx *c) {
 }
 static bool k_step(struct basic_ctx *c) { bool on = txtc_step(&g_kt, c); if (!on) g_krom = g_kt.rom; return on; }
 static void k_cancel(void) { copy_abort(&g_cp); }
-static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 } };
-static const struct basic_commands k_ldc = { k_kwords, 5, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
+static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 }, { "\x8E", 6 } };
+static const struct basic_commands k_ldc = { k_kwords, 6, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
     struct c3_regs r;
     c3_regs(&r);
@@ -1505,6 +1517,42 @@ static void test_folder_files(void) {
     ld_do("RENAME\"D.BAS\"TO\"/COCO/X.BAS\"", "?FN ERROR", 200);
     ld_do("COPY\"D.BAS\"TO\"/COCO/X.BAS\"", "?AE ERROR", 200);
     TEST_ASSERT_EQUAL_INT(w, g_ld_writes);
+
+    // PIZERO-369: RUN anything. The machine code adds one to $4100.
+    static const uint8_t ml[] = { 0, 0, 4, 0x40, 0x00, 0x7C, 0x41, 0x00, 0x39, 0xFF, 0, 0, 0x40, 0x00 };
+    static const char both[] = "10 PRINT\"FROM BASIC\"\r";
+    mem_add("0:/coco/ML.BIN", ml, sizeof ml); mem_add("0:/coco/BOTH.BIN", ml, sizeof ml);
+    mem_add("0:/coco/BOTH.BAS", both, sizeof both - 1); mem_add("0:/coco/ODD", ml, sizeof ml);
+    mem_add("0:/coco/DISK.DSK", both, sizeof both - 1);
+    g_ld_here = "0:/coco";
+    type("NEW\nCLEAR200,&H3FFF:POKE&H4100,0\n"); run_fields(20);
+    ld_do("RUN\"ML\":PRINT\"BACK\"PEEK(&H4100)", "BACK 1", 60);
+    ld_do("RUN\"ML.BIN\":PRINT\"BACK\"PEEK(&H4100)", "BACK 2", 60);
+    ld_do("RUNM\"BOTH\":PRINT\"BACK\"PEEK(&H4100)", "BACK 3", 60);
+    ld_do("RUN\"ODD\":PRINT\"BACK\"PEEK(&H4100)", "BACK 4", 60);
+    ld_do("RUN\"ML*\":PRINT\"BACK\"PEEK(&H4100)", "BACK 5", 60);
+    ld_do("RUNM\"ML\",&H1000:PRINT\"BACK\"PEEK(&H5000)PEEK(&H4100)", "BACK 124  6", 60);
+    ld_do("RUN\"BOTH\"", "FROM BASIC", 60);
+    type("NEW\n10 A$=\"KEPT\":RUNM\"ML\":PRINT A$PEEK(&H4100)\n");
+    ld_do("RUN", "KEPT 7", 60);                                // plain RUN is the ROM's
+    ld_do("RUN 10", "KEPT 8", 60);
+    ld_do("RUN\"NOPE\"", "?NE ERROR", 60); ld_do("RUNM\"NOPE\"", "?NE ERROR", 60);
+    ld_do("RUN\"BIG.DAT\"", "ERROR", 60);
+    ld_do("RUN\"DISK\"", "ONDISK", 300);                       // X.DSK, and D.BAS is first in it
+    TEST_ASSERT_EQUAL_STRING("0 /coco/DISK.DSK", g_cd); TEST_ASSERT_NULL(g_ld_here);
+    type("CLEAR200,&H3FFF\n");
+    TEST_ASSERT_EQUAL_INT(0, rsdos_write_text(erd, ewr, NULL, "GO      BIN", 2, (const char *)ml, sizeof ml, es, ef));
+    { uint8_t *e0 = g_img + (17 * 18 + 2) * 256; for (int i = 0; i < 72; i++) if (!memcmp(e0 + 32 * i, "GO      BIN", 11)) e0[32 * i + 12] = 0; }
+    ld_do("RUN\"GO\":PRINT\"BACK\"PEEK(&H4100)", "BACK 9", 200);
+    ld_do("RUN\"GO.BIN\":PRINT\"BACK\"PEEK(&H4100)", "BACK 10", 200);
+    ld_do("RUN\"D\"", "ONDISK", 200);
+    ld_do("RUN\"NOPE\"", "?NE ERROR", 200);
+    g_ld_here = "0:/coco";
+    type("NEW\n10 PRINT\"CHAIN\":RUN\"/COCO/DISK.DSK\"\n");
+    ld_do("RUN", "ONDISK", 300); SEES("CHAIN");
+    memset(g_img + (17 * 18 + 2) * 256, 0xFF, 9 * 256);         // an empty disk
+    g_ld_here = "0:/coco";
+    ld_do("RUN\"DISK\"", "NO PROGRAM TO RUN", 200);
     TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
     c3_set_traps(0, NULL);
 }

@@ -23,12 +23,15 @@ struct txtc;
 //              and start must let the next statement by)
 //   TXTC_ASK   reply is a question; the second function runs if the answer is Y
 //   TXTC_MORE  only part is done; call the same function again
-enum { TXTC_ROM = 0x100, TXTC_ASK, TXTC_MORE };
+//   TXTC_LOADM the ROM does LOADM and EXEC with the same argument
+//   TXTC_LINE  there is a new line at BASIC_LINBUF: go on with that
+enum { TXTC_ROM = 0x100, TXTC_ASK, TXTC_MORE, TXTC_LOADM, TXTC_LINE };
 typedef int (*txtc_fn)(struct basic_ctx *c, const char *arg, const char *to, char *reply, size_t n);
 
 struct txtc {
     txtc_fn run, yes;
-    uint16_t at;                    // where the statement begins
+    uint16_t at, args;              // where the statement begins, and its argument
+    bool tail;                      // more may follow the string: the ROM will read it
     bool given, asking, again, rom;
     bool two, given2;               // two: there may be a TO and a second one, a string or a drive
     uint8_t step;
@@ -45,6 +48,7 @@ static inline bool txtc_typed(struct basic_ctx *c) { return c->peek(BASIC_CURLIN
 static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
     for (;;) switch (t->step) {
     case 0:
+        t->args = basic_peek16(c, BASIC_CHARAD);
         if (basic_at_end(c)) { t->step = 3; break; }
         t->step = 1;
         basic_call(c, BASIC_R_EVAL);
@@ -84,9 +88,16 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
         t->step = 3;
         break;
     case 3: {
-        if (!basic_at_end(c)) { basic_error(c, BASIC_E_SN); return false; }
+        if (!t->tail && !basic_at_end(c)) { basic_error(c, BASIC_E_SN); return false; }
         int e = t->run(c, t->given ? t->arg : NULL, t->given2 ? t->to : NULL, t->out, sizeof t->out);
         if (e == TXTC_ROM) { t->rom = true; basic_to_rom(c, t->at); return false; }
+        if (e == TXTC_LINE) { basic_to_rom(c, BASIC_LINBUF); return false; }
+        if (e == TXTC_LOADM) {
+            c->poke(BASIC_CHARAD, (uint8_t)(t->args >> 8));
+            c->poke(BASIC_CHARAD + 1, (uint8_t)t->args);
+            basic_loadm_exec(c);
+            return false;
+        }
         if (e == TXTC_MORE) { c->x = TXTC_PAUSE; basic_call(c, BASIC_R_DELAY); return true; }
         t->asking = e == TXTC_ASK;
         if (t->asking) e = 0;

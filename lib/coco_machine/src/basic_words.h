@@ -61,6 +61,9 @@ static int basic_word_match(const struct basic_word *words, int n, Peek peek, ui
 #define BASIC_R_KEY    0xA171       // wait for a key, cursor blinking: A
 #define BASIC_R_BREAK  0xA549       // stop if BREAK is down; Shift-@ pauses
 #define BASIC_R_DELAY  0xA7D3       // 8 cycles times X
+#define BASIC_R_LOADM  0xCFC3       // Disk BASIC 1.1's LOADM, the text pointer at the name
+#define BASIC_R_EXEC   0xA545       // JMP [$9D]: run what LOADM loaded
+#define BASIC_LINBUF   0x02DC       // the line that was typed
 #define BASIC_R_ERROR  0xAC46       // B = twice the error number
 
 enum { BASIC_E_SN = 0x02, BASIC_E_OM = 0x0C, BASIC_E_AO = 0x24, BASIC_E_DN = 0x26, BASIC_E_IO = 0x28, BASIC_E_NE = 0x34 };
@@ -116,6 +119,14 @@ static inline void basic_to_rom(struct basic_ctx *c, uint16_t at) {
     c->poke(c->s, BASIC_STATEMENT >> 8);
     c->poke((uint16_t)(c->s + 1), BASIC_STATEMENT & 0xFF);
     c->pc = BASIC_R_CHRGET;
+}
+// LOADM, and then EXEC, for the name at the text pointer. Nothing of ours is
+// left waiting, so a program may start itself while it loads.
+static inline void basic_loadm_exec(struct basic_ctx *c) {
+    c->s = (uint16_t)(c->s - 2);
+    c->poke(c->s, BASIC_R_EXEC >> 8);
+    c->poke((uint16_t)(c->s + 1), BASIC_R_EXEC & 0xFF);
+    c->pc = BASIC_R_LOADM;
 }
 static inline void basic_error(struct basic_ctx *c, uint8_t twice) { c->b = twice; c->pc = BASIC_R_ERROR; }
 static inline bool basic_at_end(struct basic_ctx *c) {

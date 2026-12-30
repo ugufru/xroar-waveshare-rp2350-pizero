@@ -165,6 +165,21 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
 - **Long work is done in parts** (`TXTC_MORE`): one file, then the ROM's delay, so
   the picture and sound go on.
 
+## RUN (PIZERO-369)
+
+`src/run_command.h` only decides; the ROM does the loading.
+
+- **Entering a ROM command part way in.** `basic_loadm_exec` puts the text pointer
+  at the name, pushes `$A545` (EXEC's `JMP [$9D]`) as the return address, and goes
+  to `$CFC3`, LOADM after its `M` **[T]**. No step of ours waits for it, so a
+  program that starts itself while loading leaves nothing behind. `$CFC3` is Disk
+  BASIC 1.1's; `run_rom_ok` checks the bytes and otherwise RUN is the ROM's.
+- **A new line for BASIC** (`TXTC_LINE`): write tokens to the line buffer at
+  `$02DC`, three zeros after them, and go through `basic_to_rom`. The three zeros
+  end the line and the program, so it is only for a command that does not return
+  to the old line **[T]**.
+- `RUNM` is stored as the RUN token, then the letter M **[T]**.
+
 ## MKDIR and RMDIR (PIZERO-366)
 
 `src/folder_command.h`. **A message or an error?** At the prompt a refusal can

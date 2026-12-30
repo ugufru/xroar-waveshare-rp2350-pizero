@@ -209,6 +209,9 @@ folder or the inside of a `.DSK`: `COPY"*:1" TO 0` copies everything on the disk
 after asking. Neither writes over a file that is already there (`?AE ERROR`).
 `MKDIR"GAMES"` makes a folder and `RMDIR"GAMES"` removes one, but only an empty one; otherwise it says what is in
 it, including files `DIR` does not show, such as a Mac's `.DS_Store`.
+`RUN"ZAXXON"` runs it whatever it is: `ZAXXON.BAS` if there is one, or else `ZAXXON.BIN` (as `LOADM` and `EXEC`),
+or else `ZAXXON.DSK`, by going into the disk and running its first program. `RUNM"ZAXXON"` goes straight to the
+`.BIN`.
 `EDIT"NOTES"` opens `NOTES.TXT` in the text editor, new if there is none; **Ctrl-S** saves and **ESC** goes
 back to BASIC. The limit is 4K. It works inside a `.DSK` too, unless the disk is
 read-only or a program has a file open on it; then you can only look. In `/coco/log`, a bigger file shows its
