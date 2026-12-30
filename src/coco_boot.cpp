@@ -1340,7 +1340,7 @@ static bool mount_dir(unsigned drive, const char *path) {
     }
     g_dsk_open[drive] = true;
     g_dsk_flags[drive] = DSK_DIR;            // not DSK_RW: write-protected
-    Serial.printf("[dsk] drive %u mounted %s (a directory, read-only)\n", drive, g_dsk_path[drive]);
+    Serial.printf("[dsk] drive %u mounted %s (a folder)\n", drive, g_dsk_path[drive]);
     return true;
 }
 
@@ -1413,12 +1413,12 @@ extern "C" bool coco_boot_drive_is_dir(unsigned drive) {
 }
 
 extern "C" bool coco_boot_drive_protected(unsigned drive) {
-    return drive < COCO_NDRIVE && g_dsk_open[drive] && (g_dsk_wp(drive) || !g_dsk_rw(drive));
+    return drive < COCO_NDRIVE && g_dsk_open[drive] && (g_dsk_wp(drive) || (!g_dsk_rw(drive) && !g_dsk_dir(drive)));
 }
 
 extern "C" bool coco_boot_set_drive_protected(unsigned drive, bool on) {
     if (drive >= COCO_NDRIVE || !g_dsk_open[drive]) return false;
-    if (!g_dsk_rw(drive)) return false;            // the file decides, not the tab
+    if (!g_dsk_rw(drive) && !g_dsk_dir(drive)) return false;    // the file decides, not the tab
     if (g_dsk_wp(drive) != on) {
         if (on) g_dsk_flags[drive] |= DSK_WP; else g_dsk_flags[drive] &= (uint8_t)~DSK_WP;
         if (on) dsk_sync(drive);
@@ -1942,7 +1942,98 @@ static int ff_read(void *f, uint32_t off, uint8_t *out, int n) {
 
 static void ff_close(void *f) { f_close((FIL *)f); free(f); }
 
-const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_is_folder, ff_first }, ff_open, ff_read, ff_close };
+// The lock of the folder F12 put there goes with it when CD moves on.
+static bool ff_locked(unsigned d) { return g_dsk_wp(d) || (g_drive_home[d] && g_drive_home[d][0] == 'R'); }
+
+#define TRASH_DIR "0:/coco/trash"
+
+// Move path to the trash, as NAME.BAS, NAME (2).BAS and so on.
+static bool to_trash(const char *path) {
+    FRESULT fr = f_mkdir(TRASH_DIR);
+    if (fr != FR_OK && fr != FR_EXIST) return false;
+    const char *leaf = strrchr(path, '/') + 1, *dot = strrchr(leaf, '.');
+    int stem = dot && dot != leaf ? (int)(dot - leaf) : (int)strlen(leaf);
+    struct ws { FILINFO fi; char to[BRW_PATH_MAX + 24]; } *w = (struct ws *)malloc(sizeof(struct ws));
+    if (!w) return false;
+    auto name = [&](unsigned k) {
+        if (k == 1) snprintf(w->to, sizeof w->to, TRASH_DIR "/%s", leaf);
+        else snprintf(w->to, sizeof w->to, TRASH_DIR "/%.*s (%u)%s", stem, leaf, k, leaf + stem);
+        return f_stat(w->to, &w->fi) != FR_NO_FILE;      // taken
+    };
+    // They are numbered in turn, so look in steps: a hundred copies is not a
+    // hundred searches.
+    unsigned lo = 0, hi = 1;
+    while (hi < 60000 && name(hi)) { lo = hi; hi *= 2; }
+    while (hi - lo > 1) { unsigned m = (lo + hi) / 2; if (name(m)) lo = m; else hi = m; }
+    bool free_one = !name(hi);
+    fr = free_one ? f_rename(path, w->to) : FR_EXIST;
+    Serial.printf("[file] %s to %s (%d)\r\n", path, w->to, fr);
+    free(w);
+    return fr == FR_OK;
+}
+
+struct ff_out { FIL f; char path[BRW_PATH_MAX]; };
+
+static void *ff_create(const char *path, uint8_t *err) {
+    struct ff_out *o = (struct ff_out *)malloc(sizeof *o);
+    FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
+    *err = 0;
+    if (!o || !fi) *err = BASIC_E_OM;
+    else {
+        strcpy(o->path, path);
+        FRESULT fr = f_stat(path, fi);
+        if (fr == FR_OK) {
+            strcpy(strrchr(o->path, '/') + 1, "");       // keep the name's own capitals
+            size_t l = strlen(o->path);
+            if (l + strlen(fi->fname) + 5 > sizeof o->path) *err = DECBS_E_FN;
+            else strcpy(o->path + l, fi->fname);
+            if (fi->fattrib & AM_RDO) *err = DECBS_E_WP;
+            else if (!*err) {                            // is it open, or a disk in a drive?
+                fr = f_open(&o->f, o->path, FA_WRITE | FA_OPEN_EXISTING);
+                if (fr == FR_OK) f_close(&o->f);
+                else *err = fr == FR_LOCKED ? BASIC_E_AO : BASIC_E_IO;
+            }
+        } else if (fr == FR_INVALID_NAME) *err = DECBS_E_FN;
+        else if (fr != FR_NO_FILE) *err = BASIC_E_IO;
+        if (!*err) {
+            char tmp[BRW_PATH_MAX + 4];
+            tmp_path_for(o->path, tmp, sizeof tmp);
+            fr = f_open(&o->f, tmp, FA_WRITE | FA_CREATE_ALWAYS);
+            if (fr != FR_OK) *err = fr == FR_DENIED ? (uint8_t)DECBS_E_DF : (uint8_t)BASIC_E_IO;
+        }
+    }
+    free(fi);
+    if (*err) { Serial.printf("[file] cannot write %s (error %u)\r\n", path, *err / 2); free(o); return nullptr; }
+    return o;
+}
+
+static bool ff_write(void *f, const uint8_t *in, int n) {
+    UINT did = 0;
+    return f_write(&((struct ff_out *)f)->f, in, (UINT)n, &did) == FR_OK && did == (UINT)n;
+}
+
+static bool ff_finish(void *f, bool keep) {
+    struct ff_out *o = (struct ff_out *)f;
+    char tmp[BRW_PATH_MAX + 4];
+    tmp_path_for(o->path, tmp, sizeof tmp);
+    unsigned long n = (unsigned long)f_size(&o->f);
+    bool ok = f_close(&o->f) == FR_OK;
+    if (keep && ok) {
+        ok = !ff_is_file(o->path) || to_trash(o->path);
+        if (ok) ok = f_rename(tmp, o->path) == FR_OK;
+        Serial.printf("[file] %s %s, %lu bytes\r\n", ok ? "saved" : "NOT RENAMED, left as .tmp:", o->path, n);
+    } else {
+        f_unlink(tmp);
+        Serial.printf("[file] %s not saved\r\n", o->path);
+    }
+    free(o);
+    return ok;
+}
+
+static bool ff_writing(void *f, const char *path) { return !strcasecmp(((struct ff_out *)f)->path, path); }
+
+const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_is_folder, ff_first }, ff_open, ff_read, ff_close,
+    ff_locked, ff_create, ff_write, ff_finish, ff_writing };
 
 // ---- CD (PIZERO-365, 372): go somewhere, by putting it in the drive ----
 

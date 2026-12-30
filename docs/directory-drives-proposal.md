@@ -144,7 +144,7 @@ stops being the way BASIC reads folders as the commands above arrive.
 3. **PIZERO-364** names, with **PIZERO-350** `LOAD` and **351** `LOADM`: built,
    with `OPEN "I"`.
 4. **PIZERO-372** going into a `.DSK`, and **PIZERO-369** `RUN` anything.
-5. **PIZERO-352** `SAVE` and **353** `SAVEM`.
+5. **PIZERO-352** `SAVE` and **353** `SAVEM`: built, with `OPEN "O"`.
 6. **PIZERO-356** `KILL`, **357** `RENAME`, **358** `COPY`, **366** `MKDIR` and `RMDIR`.
 7. **PIZERO-354** and **355**, files a program keeps open.
 8. **PIZERO-373** start in a folder, **367** `MOUNT`, **361** and **360** the leftovers.

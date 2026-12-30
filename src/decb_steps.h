@@ -1,16 +1,19 @@
 // decb_steps.h: Disk BASIC's own file routines, for files in a folder on the
-// card (PIZERO-350, 351, 364). Pure logic, host-tested with the real ROMs in
+// card (PIZERO-350 to 354, 364). Pure logic, host-tested with the real ROMs in
 // test/test_coco3_boot; the card is behind struct decbs_card. The map of the
 // ROM is docs/decb-file-routines.md.
 //
-// LOAD, RUN, MERGE, LOADM and OPEN "I" stay the ROM's. Below them, when the
+// LOAD, RUN, MERGE, LOADM, SAVE, SAVEM, OPEN "I" and OPEN "O" stay the ROM's.
+// Below them, when the
 // name leads to a folder, these do the disk's part instead:
 //   $C952  the name parser, with the typed string worked out
 //   $C492  open
 //   $C627  the next 256 bytes
+//   $CBDF  write the full buffer, called by the flush at $CC6C
 //   $CB04  close
 //   $CE39  LOF
-// None counts granules, so a file can be any size. The made-up floppy
+// A file being written has a temporary name until it is closed; then the one it
+// replaces goes to the trash. None counts granules, so a file can be any size. The made-up floppy
 // (dir_drive.h) still answers programs that read sectors, and commands not
 // handled here.
 
@@ -31,10 +34,13 @@
 #define DECBS_FILL   0xC627
 #define DECBS_CLOSE  0xCB04
 #define DECBS_LOF    0xCE39
+#define DECBS_WRITE  0xCBDF
+#define DECBS_FLUSH  0xCC7B             // where $CC6C calls it from
+#define DECBS_PUTEND 0xCC6A             // the end of put byte
 // The 2 KB blocks they are in, for the CPU core's check.
 #define DECBS_BLOCKS ((UINT32_C(1) << (0xC492 >> 11)) | (UINT32_C(1) << (0xC952 >> 11)))
 
-enum { DECBS_E_FN = 0x3E };
+enum { DECBS_E_DF = 0x38, DECBS_E_WP = 0x3C, DECBS_E_FN = 0x3E };
 
 struct decbs_card {
     const char *(*folder)(unsigned drive);          // the drive's, NULL if it is not a folder
@@ -43,9 +49,16 @@ struct decbs_card {
     // Up to n bytes at off. How many, or -1.
     int  (*read)(void *f, uint32_t off, uint8_t *out, int n);
     void (*close)(void *f);
+    bool (*locked)(unsigned drive);                 // is its folder locked in F12?
+    // Start writing what will be path. NULL, with twice a BASIC error in *err.
+    void *(*create)(const char *path, uint8_t *err);
+    bool (*write)(void *f, const uint8_t *in, int n);
+    // Finished: give it its name, and close. Or with keep false, forget it.
+    bool (*finish)(void *f, bool keep);
+    bool (*writing)(void *f, const char *path);     // is that what create was given?
 };
 
-struct decbs_file { uint16_t fcb; uint8_t drive; void *f; uint32_t size, at; };
+struct decbs_file { uint16_t fcb; uint8_t drive; bool out, bad; void *f; uint32_t size, at; };
 
 struct decbs {
     const struct decbs_card *card;
@@ -59,7 +72,8 @@ struct decbs {
 static inline bool decbs_rom_at(struct basic_ctx *c) {
     static const struct { uint16_t at; uint8_t b[3]; } k[] = {
         { DECBS_PARSED, { 0x33, 0x84, 0xC1 } }, { DECBS_OPEN, { 0x10, 0x26, 0xE1 } },
-        { DECBS_FILL, { 0xA6, 0x04, 0x4C } }, { DECBS_CLOSE, { 0x0F, 0x6F, 0x9F } }, { DECBS_LOF, { 0xA6, 0x01, 0x97 } } };
+        { DECBS_FILL, { 0xA6, 0x04, 0x4C } }, { DECBS_CLOSE, { 0x0F, 0x6F, 0x9F } }, { DECBS_LOF, { 0xA6, 0x01, 0x97 } },
+        { DECBS_WRITE, { 0xBD, 0xC7, 0x63 } } };
     for (const auto &e : k)
         if (e.at == c->pc) return c->peek(e.at) == e.b[0] && c->peek((uint16_t)(e.at + 1)) == e.b[1] && c->peek((uint16_t)(e.at + 2)) == e.b[2];
     return false;
@@ -69,13 +83,21 @@ static inline struct decbs_file *decbs_of(struct decbs *s, uint16_t fcb) {
     for (auto &f : s->file) if (f.f && f.fcb == fcb) return &f;
     return NULL;
 }
-static inline void decbs_drop(struct decbs *s, struct decbs_file *f) { s->card->close(f->f); f->f = NULL; }
+// Without finishing it: a file being written is forgotten.
+static inline void decbs_drop(struct decbs *s, struct decbs_file *f) {
+    if (f->out) s->card->finish(f->f, false); else s->card->close(f->f);
+    f->f = NULL;
+}
+static inline bool decbs_writing(struct decbs *s, const char *path) {
+    for (auto &f : s->file) if (f.f && f.out && s->card->writing(f.f, path)) return true;
+    return false;
+}
 static inline void decbs_reset(struct decbs *s) {
     for (auto &f : s->file) if (f.f) decbs_drop(s, &f);
     s->named = false;
 }
 static inline bool decbs_busy(const struct decbs *s, struct basic_ctx *c, unsigned drive) {
-    for (const auto &f : s->file) if (f.f && f.drive == drive && c->peek(f.fcb) == 0x10) return true;
+    for (const auto &f : s->file) if (f.f && f.drive == drive && c->peek(f.fcb)) return true;
     return false;
 }
 
@@ -116,6 +138,31 @@ static inline bool decbs_parsed(struct decbs *s, struct basic_ctx *c) {
     return true;
 }
 
+// Open for output: nothing is on the card under its own name until close.
+static inline uint8_t decbs_create(struct decbs *s, struct decbs_file *f, const char *here, char *path, size_t n) {
+    if (here && s->card->locked(s->drive)) return DECBS_E_WP;
+    if (strpbrk(s->name, "*?<>|\"\\")) return DECBS_E_FN;
+    if (!fnm_new(&s->card->names, here ? here : BRW_ROOT, s->name, s->ext, path, n)) return BASIC_E_NE;
+    if (strlen(path) + 5 > n) return DECBS_E_FN;            // .tmp
+    if (decbs_writing(s, path)) return BASIC_E_AO;
+    uint8_t err = BASIC_E_IO;
+    f->f = s->card->create(path, &err);
+    f->out = true; f->bad = false; f->size = 0;
+    return f->f ? 0 : err;
+}
+
+static inline void decbs_fcb(struct decbs_file *f, struct basic_ctx *c, uint16_t fcb, uint8_t drive, uint8_t type) {
+    f->fcb = fcb; f->drive = drive; f->at = 0;
+    for (int i = 0; i < 25; i++) c->poke((uint16_t)(fcb + i), 0);
+    c->poke((uint16_t)(fcb + 1), drive);
+    c->poke((uint16_t)(fcb + 18), 0xFF);                    // no directory entry is it
+    c->poke(fcb, type);
+    c->poke(0x00F1, (uint8_t)(fcb >> 8));
+    c->poke(0x00F2, (uint8_t)fcb);
+    c->a = type;
+    c->s++;                                                 // the mode
+}
+
 static inline bool decbs_open(struct decbs *s, struct basic_ctx *c) {
     uint16_t fcb = c->x;
     if (c->peek(fcb)) return false;                         // in use: the ROM's ?AO ERROR
@@ -125,20 +172,29 @@ static inline bool decbs_open(struct decbs *s, struct basic_ctx *c) {
     for (int i = 0; i < 11; i++) if (c->peek((uint16_t)(0x094C + i)) != (uint8_t)s->stand_in[i]) return false;
     s->named = false;
     const char *here = s->card->folder(s->drive);
-    if (c->peek(c->s) != 'I') {
-        if (here) return false;                             // read-only: the ROM says so
+    uint8_t mode = c->peek(c->s);
+    if (mode != 'I' && mode != 'O') {
+        if (here) return false;                             // records: not yet, the ROM says ?WP
         basic_error(c, DECBS_E_FN);                         // the stand-in must not reach a disk
         return true;
     }
     for (auto &e : s->file) if (!e.f) { f = &e; break; }
     char path[BRW_PATH_MAX];
+    if (f && mode == 'O') {
+        uint8_t e = decbs_create(s, f, here, path, sizeof path);
+        if (e) { basic_error(c, e); return true; }
+        decbs_fcb(f, c, fcb, s->drive, 0x20);
+        basic_done(c);
+        return true;
+    }
     if (!f || !fnm_find(&s->card->names, here ? here : BRW_ROOT, s->name, s->ext, path, sizeof path)) {
         basic_error(c, BASIC_E_NE);
         return true;
     }
+    if (decbs_writing(s, path)) { basic_error(c, BASIC_E_AO); return true; }
     f->f = s->card->open(path, &f->size);
+    f->out = false;
     if (!f->f) { basic_error(c, BASIC_E_IO); return true; }
-    f->fcb = fcb; f->drive = s->drive; f->at = 0;
     // What kind of file it is, as DIR and the made-up floppy tell it.
     uint8_t head[256], tail[5], type, ascii;
     int n = s->card->read(f->f, 0, head, sizeof head);
@@ -147,44 +203,72 @@ static inline bool decbs_open(struct decbs *s, struct basic_ctx *c) {
     const char *dot = strrchr(strrchr(path, '/'), '.');
     if (dot && strlen(dot + 1) <= 3) for (int i = 0; dot[1 + i]; i++) ext[i] = decb_upper(dot[1 + i]);
     if (n >= 0) decb_sniff(head, n, t ? tail : NULL, f->size, ext, &type, &ascii);
-    for (int i = 0; i < 25; i++) c->poke((uint16_t)(fcb + i), 0);
-    if (n < 0 || !decbs_fill(s, f, c)) { decbs_drop(s, f); basic_error(c, BASIC_E_IO); return true; }
+    uint8_t was = c->a;
+    uint16_t sp = c->s;
+    decbs_fcb(f, c, fcb, s->drive, 0x10);
+    if (n < 0 || !decbs_fill(s, f, c)) {
+        c->poke(fcb, 0); c->a = was; c->s = sp;
+        decbs_drop(s, f); basic_error(c, BASIC_E_IO);
+        return true;
+    }
     c->poke(0x0957, type);
     c->poke(0x0958, ascii);
-    c->poke((uint16_t)(fcb + 1), s->drive);
-    c->poke((uint16_t)(fcb + 18), 0xFF);                    // no directory entry is it
-    c->poke(fcb, 0x10);
-    c->poke(0x00F1, (uint8_t)(fcb >> 8));
-    c->poke(0x00F2, (uint8_t)fcb);
-    c->a = 0x10;
-    c->s++;                                                 // the mode
     basic_done(c);
     return true;
+}
+
+// The first n bytes of the control block's buffer, to the card.
+static inline bool decbs_put(struct decbs *s, struct decbs_file *f, struct basic_ctx *c, int n) {
+    uint8_t buf[256];
+    for (int i = 0; i < n; i++) buf[i] = c->peek((uint16_t)(f->fcb + 25 + i));
+    if (!f->bad && n && !s->card->write(f->f, buf, n)) f->bad = true;
+    f->at += (uint32_t)n;
+    return !f->bad;
 }
 
 // True if the registers changed: the work is done.
 static inline bool decbs_routine(struct decbs *s, struct basic_ctx *c) {
     switch (c->pc) {
-    case DECBS_PARSED: case DECBS_OPEN: case DECBS_FILL: case DECBS_CLOSE: case DECBS_LOF: break;
+    case DECBS_PARSED: case DECBS_OPEN: case DECBS_FILL: case DECBS_CLOSE: case DECBS_LOF: case DECBS_WRITE: break;
     default: return false;
     }
     if (!decbs_rom_at(c)) return false;
     if (c->pc == DECBS_PARSED) return decbs_parsed(s, c);
     if (c->pc == DECBS_OPEN) return decbs_open(s, c);
     struct decbs_file *f = decbs_of(s, c->x);
-    if (!f || c->peek(c->x) != 0x10) return false;
+    if (!f || c->peek(c->x) != (f->out ? 0x20 : 0x10)) return false;
+    if (f->out ? c->pc == DECBS_FILL : c->pc == DECBS_WRITE) return false;
     if (c->pc == DECBS_FILL) {
         if (!decbs_fill(s, f, c)) basic_error(c, BASIC_E_IO);
         else basic_done(c);
+    } else if (c->pc == DECBS_WRITE) {
+        if (basic_peek16(c, c->s) != DECBS_FLUSH) return false;
+        // Two bytes of return address and Y and U, which have not changed.
+        c->s = (uint16_t)(c->s + 6);
+        c->pc = DECBS_PUTEND;
+        c->poke((uint16_t)(c->x + 24), 0);
+        if (!decbs_put(s, f, c, 256)) basic_error(c, DECBS_E_DF);   // which closes it, and so forgets it
     } else if (c->pc == DECBS_CLOSE) {
-        decbs_drop(s, f);
+        bool ok = true;
+        if (f->out) {
+            bool said = f->bad;                             // the error is on its way already
+            ok = decbs_put(s, f, c, c->peek((uint16_t)(c->x + 24)));
+            bool named = s->card->finish(f->f, ok);
+            f->f = NULL;
+            c->poke(c->x, 0);
+            if (!said && (!ok || !named)) {
+                c->poke(BASIC_DEVNUM, 0);
+                basic_error(c, ok ? (uint8_t)BASIC_E_IO : (uint8_t)DECBS_E_DF);
+                return true;
+            }
+        } else decbs_drop(s, f);
         c->poke(c->x, 0);
         c->poke(BASIC_DEVNUM, 0);
         c->poke(0x00F1, (uint8_t)(c->x >> 8));
         c->poke(0x00F2, (uint8_t)c->x);
         basic_done(c);
     } else {
-        uint32_t n = (f->size + 255) / 256;
+        uint32_t n = ((f->out ? f->at + c->peek((uint16_t)(c->x + 24)) : f->size) + 255) / 256;
         if (n > 0xFFFF) n = 0xFFFF;
         c->a = (uint8_t)(n >> 8); c->b = (uint8_t)n;
         c->pc = 0xCE55;

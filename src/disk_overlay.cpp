@@ -400,7 +400,6 @@ static void toggle_protect(void) {
     char msg[CARD_COLS + 1];
     bool on = !coco_boot_drive_protected(d);
     if (!coco_boot_drive_path(d)) snprintf(msg, sizeof msg, "DRIVE %u IS EMPTY", d);
-    else if (coco_boot_drive_is_dir(d)) snprintf(msg, sizeof msg, "FOLDERS ARE READ-ONLY FOR NOW");
     else if (coco_boot_set_drive_protected(d, on))
         snprintf(msg, sizeof msg, "DRIVE %u %s", d, on ? "LOCKED: READ-ONLY" : "WRITABLE");
     else snprintf(msg, sizeof msg, "DRIVE %u: FILE IS READ-ONLY", d);

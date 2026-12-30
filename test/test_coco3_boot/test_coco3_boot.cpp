@@ -941,9 +941,9 @@ static void test_dir_command(void) {
     dc_ff("my favourite recipes for soup.txt", 5000, DIRC_TEXT);
     dc_show("DIR");
     char row[33];
-    static const char *const want[] = { "/COCO/BASIC", "GAMES             FOLDER", "ADVENTURE         BASIC     12K",
+    static const char *const want[] = { "/COCO/BASIC", "GAMES             FOLDER", "ADVENTURE.BAS     BASIC     12K",
         "BACH.DSK          DISK     158K", "EMPTY             DATA       0K", "MY FAVOURITE RECIPES FOR SOUP.T",
-        "XT                TEXT       5K", "NOTES.TXT         TEXT       2K", "ZAXXON            PROGRAM   24K", "6 FILES, 1 FOLDER", "OK" };
+        "XT                TEXT       5K", "NOTES.TXT         TEXT       2K", "ZAXXON.BIN        PROGRAM   24K", "6 FILES, 1 FOLDER", "OK" };
     for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) {
         screen_row((int)i + 2, row);
         for (int k = 31; k >= 0 && row[k] == ' '; k--) row[k] = 0;
@@ -972,9 +972,9 @@ static void test_dir_command(void) {
     }
     g_dimg[17][2][0] = 0;
     dc_show("DIR 1");
-    SEES("DRIVE 1  /COCO/DSK/TEST.DSK"); SEES("19 FILES  ANY KEY FOR MORE"); SEES("FILE1             BASIC      1K");
+    SEES("DRIVE 1  /COCO/DSK/TEST.DSK"); SEES("19 FILES  ANY KEY FOR MORE"); SEES("FILE1.BAS         BASIC      1K");
     type(" "); run_fields(100); print_screen();
-    SEES("19 FILES, 108K FREE"); SEES_NOT("ANY KEY"); SEES("FILE9  ");
+    SEES("19 FILES, 108K FREE"); SEES_NOT("ANY KEY"); SEES("FILE9.BAS  ");
 
     // Every one of 90 names, once, in order, however long the list is.
     static char many[90][12];
@@ -1084,7 +1084,7 @@ static const struct memfile *ld_at(const char *p) {
 }
 static const char *ld_folder(unsigned d) { return d ? NULL : g_ld_here; }
 static bool ld_is_file(const char *p) { return ld_at(p) != NULL; }
-static bool ld_is_folder(const char *) { return false; }
+static bool ld_is_folder(const char *p) { return !strcasecmp(p, "0:/coco") || !strcasecmp(p, "0:/coco/games"); }
 static bool ld_first(const char *folder, const char *pat, const char *ext, char *name, size_t n) {
     name[0] = 0;
     for (int i = 0; i < g_nmem; i++) {
@@ -1109,7 +1109,35 @@ static int ld_read(void *f, uint32_t off, uint8_t *out, int n) {
     return n;
 }
 static void ld_close(void *) { g_ld_opens--; }
-static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_is_folder, ld_first }, ld_open, ld_read, ld_close };
+// Writing: a finished file joins g_mem, over one of the same name.
+struct ld_out { char path[96]; uint8_t *data; int n; };
+static bool g_ld_lock;
+static int g_ld_room, g_ld_replaced, g_ld_dropped;
+static bool ld_locked(unsigned) { return g_ld_lock; }
+static void *ld_create(const char *p, uint8_t *) {
+    struct ld_out *o = (struct ld_out *)calloc(1, sizeof *o);
+    snprintf(o->path, sizeof o->path, "%s", p);
+    o->data = (uint8_t *)malloc(70000); g_ld_opens++;
+    return o;
+}
+static bool ld_write(void *f, const uint8_t *in, int n) {
+    struct ld_out *o = (struct ld_out *)f;
+    if (o->n + n > g_ld_room) return false;
+    memcpy(o->data + o->n, in, (size_t)n); o->n += n;
+    return true;
+}
+static bool ld_finish(void *f, bool keep) {
+    struct ld_out *o = (struct ld_out *)f;             // leaked when kept: g_mem points into it
+    g_ld_opens--;
+    if (!keep) { g_ld_dropped++; free(o->data); free(o); return true; }
+    struct memfile *m = (struct memfile *)ld_at(o->path);
+    if (m) { g_ld_replaced++; m->data = o->data; m->size = (uint32_t)o->n; }
+    else mem_add(o->path, o->data, (uint32_t)o->n);
+    return true;
+}
+static bool ld_writing(void *f, const char *p) { return !strcasecmp(((struct ld_out *)f)->path, p); }
+static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_is_folder, ld_first }, ld_open, ld_read, ld_close,
+    ld_locked, ld_create, ld_write, ld_finish, ld_writing };
 static bool ld_routine(struct basic_ctx *c) { return decbs_routine(&g_ld, c); }
 static const struct basic_commands k_ldc = { k_dc_words, 0, dc_start, dc_step, dc_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
@@ -1209,6 +1237,70 @@ static void test_folder_files(void) {
     ld_do("OPEN\"I\",#1,\"LINES.TXT\":OPEN\"I\",#1,\"BIG\"", "?AO ERROR", 60);
     TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
 
+    // PIZERO-352 to 354: and writing. The made-up floppy takes no writes at all,
+    // so whatever is saved went through the steps.
+    g_ld_room = 60000; g_ld_lock = false; g_ld_replaced = g_ld_dropped = 0;
+    type("NEW\n10 PRINT\"SAVED ONE\"\n");
+    ld_do("SAVE\"MY FIRST PROGRAM\"", "OK", 60);
+    const struct memfile *m = ld_at("0:/coco/MY FIRST PROGRAM.BAS");
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, m->data[0]);
+    TEST_ASSERT_EQUAL_UINT32(3 + (m->data[1] << 8 | m->data[2]), m->size);
+    ld_do("NEW:PRINT\"X\"", "OK", 20);
+    ld_do("RUN\"MY FIRST PROGRAM\"", "SAVED ONE", 60);
+    ld_do("SAVE\"GAMES/TEXT\",A", "OK", 60);
+    m = ld_at("0:/coco/games/TEXT.BAS");
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_EQUAL_UINT32(sizeof "\r10 PRINT\"SAVED ONE\"\r" - 1, m->size);
+    TEST_ASSERT_EQUAL_INT(0, memcmp(m->data, "\r10 PRINT\"SAVED ONE\"\r", m->size));
+    ld_do("RUN\"GAMES/TEXT\"", "SAVED ONE", 60);
+    ld_do("SAVE\"my first program\"", "OK", 60);
+    TEST_ASSERT_EQUAL_INT(1, g_ld_replaced);
+    // Machine code: 5000 bytes is many buffers; and lengths about one buffer.
+    for (int i = 0; i < 5000; i++) c3_poke(0x14000 + i, bin[5 + i]);
+    ld_do("SAVEM\"CODE COPY\",&H4000,&H5387,&H4000", "OK", 120);
+    m = ld_at("0:/coco/CODE COPY.BIN");
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_EQUAL_UINT32(5010, m->size);
+    TEST_ASSERT_EQUAL_INT(0, memcmp(m->data + 5, bin + 5, 5000));
+    TEST_ASSERT_EQUAL_HEX8(0x40, m->data[5008]);
+    static const int around[] = { 245, 246, 247, 501, 502, 503 };
+    for (int len : around) {
+        char cmd[60];
+        snprintf(cmd, sizeof cmd, "SAVEM\"EDGE\",&H4000,%d,0", 0x4000 + len - 1);
+        ld_do(cmd, "OK", 60);
+        m = ld_at("0:/coco/EDGE.BIN");
+        TEST_ASSERT_NOT_NULL(m);
+        TEST_ASSERT_EQUAL_UINT32(len + 10, m->size);
+        TEST_ASSERT_EQUAL_INT(0, memcmp(m->data + 5, bin + 5, (size_t)len));
+    }
+    // Data files: two at once, read back, LOF on the way, and the ROM's checks.
+    type("NEW\n10 OPEN\"O\",#1,\"SCORES\":OPEN\"O\",#2,\"OTHER.TXT\"\n20 FOR I=1 TO 100:PRINT#1,I;\"POINTS\":WRITE#2,\"A\",I:NEXT\n"
+         "30 PRINT\"L\"LOF(1):CLOSE\n40 OPEN\"I\",#1,\"SCORES\"\n50 IF EOF(1) THEN 70\n60 LINEINPUT#1,A$:N=N+1:GOTO 50\n"
+         "70 CLOSE:PRINT\"N\"N;A$:PRINT\"END\"\n");
+    ld_do("RUN", "END", 300);
+    SEES("N 100  100 POINTS"); SEES("L 5");
+    m = ld_at("0:/coco/OTHER.TXT");
+    TEST_ASSERT_NOT_NULL(m);
+    printf("  WRITE#: %.10s\n", (const char *)m->data);
+    TEST_ASSERT_EQUAL_INT(0, memcmp(m->data, "\"A\", 1", 6));
+    TEST_ASSERT_NOT_NULL(ld_at("0:/coco/SCORES.DAT"));
+    int files = g_nmem, dropped = g_ld_dropped;
+    ld_do("OPEN\"O\",#1,\"SCORES\":OPEN\"I\",#2,\"SCORES\"", "?AO ERROR", 60);
+    ld_do("SAVE\"NOPE/LONG NAME\"", "?NE ERROR", 60);
+    ld_do("SAVE\"A*\"", "?FN ERROR", 60);
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+    g_ld_lock = true;  ld_do("SAVE\"LOCKED\"", "?WP ERROR", 60);  g_ld_lock = false;
+    g_ld_room = 1000;                                      // the card fills, part way and at the end
+    ld_do("SAVEM\"FULL\",&H4000,&H5000,0", "?DF ERROR", 90);
+    ld_do("SAVEM\"FULL\",&H4000,&H43E0,0", "?DF ERROR", 90);
+    TEST_ASSERT_NULL(ld_at("0:/coco/FULL.BIN"));
+    TEST_ASSERT_EQUAL_INT(files, g_nmem);
+    TEST_ASSERT_EQUAL_INT(dropped + 2, g_ld_dropped);
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+    g_ld_room = 60000;
+    ld_do("PRINT 6*7", " 42", 20);
+
     // A real disk in the drive: its own files are the ROM's, a path is ours,
     // and a path never writes to it.
     g_ld_here = NULL;
@@ -1230,7 +1322,8 @@ static void test_folder_files(void) {
     ld_do("PRINT FREE(0)", " 65", 100);
     ld_do("KILL\"TEST.BAS\":PRINT FREE(0)", " 66", 200);
     int w = g_ld_writes;
-    ld_do("SAVE\"/COCO/X\"", "?FN ERROR", 200);
+    ld_do("SAVE\"/COCO/X\"", "OK", 200);                      // to the card, not the disk
+    TEST_ASSERT_NOT_NULL(ld_at("0:/coco/X.BAS"));
     ld_do("KILL\"/COCO/X.BAS\"", "?FN ERROR", 200);
     ld_do("RENAME\"D.BAS\"TO\"/COCO/X.BAS\"", "?FN ERROR", 200);
     ld_do("COPY\"D.BAS\"TO\"/COCO/X.BAS\"", "?FN ERROR", 200);

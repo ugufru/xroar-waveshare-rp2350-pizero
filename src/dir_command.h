@@ -4,13 +4,12 @@
 //
 //   /COCO/BASIC
 //   GAMES             FOLDER
-//   ADVENTURE         BASIC     12K
+//   ADVENTURE.BAS     BASIC     12K
 //   NOTES.TXT         TEXT       2K
-//   ZAXXON            PROGRAM   24K
+//   ZAXXON.BIN        PROGRAM   24K
 //   48 FILES, 1 FOLDER
 //
-// The name is what you would type: .BAS and .BIN are left off when the word
-// beside it says so. Folders first, then files, each by name.
+// The name is always whole, extension and all. Folders first, then files, each by name.
 //
 // MEMORY. A folder can hold any number of files and a CoCo 3 has about 25 KB
 // free, so the list is never held whole: each pass over it keeps the next
@@ -129,16 +128,13 @@ static inline uint8_t dirc_kind_of_ext(const char *name) {     // no need to loo
 // line stops one short of the width: a full one would add an empty line.
 static inline int dirc_format(const struct dirc_item *it, unsigned cols, char *out, size_t n) {
     static const char *const word[] = { "", "FOLDER", "BASIC", "PROGRAM", "TEXT", "DATA", "DISK", "CART", "ROM" };
-    char name[DIRC_NAME], ext[3], size[12] = "";
+    char name[DIRC_NAME], size[12] = "";
     size_t len = 0;
     for (; it->name[len]; len++) {
         unsigned char c = (unsigned char)it->name[len];
         name[len] = c < 0x20 || c > 0x7E ? '?' : dirc_up((char)c);
     }
     name[len] = 0;
-    dirc_ext(name, ext);
-    if ((it->kind == DIRC_BASIC && decb_ext_is(ext, "BAS")) || (it->kind == DIRC_PROGRAM && decb_ext_is(ext, "BIN")))
-        if (len > 4) name[len -= 4] = 0;
     if (it->kind != DIRC_FOLDER) {
         uint32_t k = it->size / 1024 + (it->size % 1024 != 0);
         if (k < 10000) snprintf(size, sizeof size, "%luK", (unsigned long)k);

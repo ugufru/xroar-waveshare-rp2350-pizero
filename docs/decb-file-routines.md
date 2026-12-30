@@ -3,8 +3,9 @@
 PIZERO-348, 2026-12-29. This is the map PIZERO-349 builds on: how Disk BASIC
 1.1's file commands reach the disk, and the smallest set of addresses where the
 emulator could do the work itself when a drive holds a folder. No ROM is
-changed. **Built so far: reading** (`src/decb_steps.h`, PIZERO-350, 351 and 364), that is
-the parser, open for input, refill, close and LOF. The rest of the trap plan is
+changed. **Built so far: reading and sequential writing** (`src/decb_steps.h`, PIZERO-350
+to 354 and 364), that is the parser, open for input and output, refill, flush,
+close and LOF. The rest of the trap plan is
 a design.
 
 **How it was made.** `test_decb_routes` in `test/test_coco3_boot` runs the
@@ -63,7 +64,7 @@ each arrival is caught.
 | Routine | Step in at | Already done by then |
 |---|---|---|
 | Open `$C48D` | `$C492` | A pushed; `$C749` called |
-| Flush `$CC6C` | `$CC7B` | Y and U pushed; the 256th byte stored; 4,X raised by one; `$CBDF` called |
+| Flush `$CC6C` | `$CBDF`, called from it | Y and U pushed; the 256th byte stored; 4,X raised by one. Not the return at `$CC7B`: by then `$CBDF` has written a sector to the floppy. Drop 6 bytes of stack and go to `$CC6A` |
 | Close `$CB14` | `$CB04`, near the start of close, for every type | `$C744` called |
 | Close, direct `$CBC3` | `$CBC6` | `$C755` called |
 | Record `$C2EA` | `$C2F1` | record number 0 already refused; `$C685` called |
