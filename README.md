@@ -198,7 +198,12 @@ goes straight there and `CD` says where you are. `CD"BACH.DSK"` goes into a disk
 comes out again. Wherever you are is drive 0, so `DIR`, `LOAD` and `RUN` work there. It lasts until
 power-off: F12's choice of drives comes back then. `DIR` lists where you are, `DIR"*.BIN"` picks files, and
 `DIR"/COCO/BIN"` looks somewhere else without going. `LOAD"GAMES/ZAXXON REMIX"`, `LOADM"/COCO/BIN/INV*"` and `RUN"HELLO"` take long names, folders and
-wildcards (the first match), and files of any size. A folder can be read, not yet saved to. The setting is
+wildcards (the first match), and files of any size. A folder can be read, not yet saved to.
+`EDIT"NOTES"` opens `NOTES.TXT` in the text editor, new if there is none; **Ctrl-S** saves and **ESC** goes
+back to BASIC. The limit is 4K. It works inside a `.DSK` too, unless the disk is
+read-only or a program has a file open on it; then you can only look. In `/coco/log`, a bigger file shows its
+last 4K, to look at. `EDIT 10` still
+edits line 10. The setting is
 `basic_commands` in [`SETTINGS.md`](SETTINGS.md).
 
 **In BASIC:** Caps Lock switches upper and lower case, Home is CLEAR, Esc is BREAK, and Backspace

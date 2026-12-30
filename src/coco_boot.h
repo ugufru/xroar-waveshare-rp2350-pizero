@@ -89,10 +89,17 @@ bool coco_boot_clock_text(char *out, size_t n, char *src, size_t src_n);
 bool coco_boot_load_text(const char *path, char *buf, uint32_t max, uint32_t *len);
 // PIZERO-296: the same, saying why it failed. A file over max is refused
 // (COCO_TEXT_TOO_BIG), never cut short, so a save cannot lose its end.
-enum { COCO_TEXT_OK = 0, COCO_TEXT_MISSING, COCO_TEXT_TOO_BIG, COCO_TEXT_ERROR, COCO_TEXT_CR };
+enum { COCO_TEXT_OK = 0, COCO_TEXT_MISSING, COCO_TEXT_TOO_BIG, COCO_TEXT_ERROR, COCO_TEXT_CR, COCO_TEXT_BINARY };
 int coco_boot_read_text(const char *path, char *buf, uint32_t max, uint32_t *len);
+// PIZERO-380: write one there, new or over the old. COCO_TEXT_OK, _TOO_BIG
+// (the disk is full) or _ERROR. Only with no file open on the drive.
+int coco_boot_dsk_write_text(unsigned d, const char *name, const char *buf, uint32_t len);
+// PIZERO-379: a file in /coco/log, even the one being written, and only its
+// last lines if it is over max. For looking at, never for saving back.
+bool coco_boot_is_log(const char *path);
+int coco_boot_read_log(const char *path, char *buf, uint32_t max, uint32_t *len);
 // PIZERO-296: whether the editor may open path (max: its whole-file limit):
-// COCO_TEXT_OK, _MISSING (a new file), _TOO_BIG, _CR (CR line ends, which the
+// COCO_TEXT_OK, _MISSING (a new file), _BINARY (not text), _TOO_BIG, _CR (CR line ends, which the
 // editor cannot keep yet, PIZERO-295) or _ERROR. *size is the file's length.
 int coco_boot_text_check(const char *path, uint32_t max, uint32_t *size);
 // PIZERO-309: a text file inside the disk in drive d, by the name the FILES

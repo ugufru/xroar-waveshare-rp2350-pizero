@@ -48,4 +48,11 @@ bool disk_overlay_is_open(void);
 // presses, or NULL.
 void disk_overlay_open(const uint8_t held[6]);
 
+// PIZERO-378: straight into the editor, for BASIC's EDIT, and straight back to
+// the machine when it closes. path: a card file, which may not exist yet; or
+// with drive >= 0 the name of a file inside that drive's disk (view: only to
+// look at).
+// held: as above. False if it could not be opened.
+bool disk_overlay_edit(const char *path, int drive, bool view, const uint8_t held[6]);
+
 #endif  // DISK_OVERLAY_H

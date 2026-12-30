@@ -36,6 +36,10 @@ bool text_editor_open(const char *path, const char *title, const char *template_
 typedef int (*text_editor_fill_fn)(void *ctx, char *buf, uint32_t max, uint32_t *len);
 int text_editor_open_view(const char *title, text_editor_fill_fn fill, void *ctx);
 
+// PIZERO-380: a text file inside the disk in `drive`, named as the FILES list
+// does ("NOTES.TXT:0"), to change; an empty one if it is not there.
+int text_editor_open_disk(const char *name, unsigned drive, bool caps);
+
 bool text_editor_is_open(void);
 
 // Treat these keys as already held, so the key that opened the editor is

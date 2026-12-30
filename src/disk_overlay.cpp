@@ -89,6 +89,7 @@ static int  g_kind = CAT_DSK;   // the list on show; kept between openings
 static int  g_top;              // first visible list row
 static bool g_dirty;
 static char g_status[CARD_COLS + 1];
+static bool g_edit_only;        // PIZERO-378: opened by EDIT, with no list under the editor
 
 static void set_status(const char *s) {
     snprintf(g_status, sizeof g_status, "%s", s);
@@ -508,6 +509,7 @@ static bool editable(const char *path) {
         set_status(msg);
         return false;
     case COCO_TEXT_CR: return true;          // PIZERO-295: the editor keeps CR now
+    case COCO_TEXT_BINARY: set_status("NOT A TEXT FILE"); return false;
     default:           set_status("CANNOT READ IT: SD CARD?"); return false;
     }
 }
@@ -655,18 +657,49 @@ void disk_overlay_open(const uint8_t held[6]) {
     open_now();
 }
 
+bool disk_overlay_edit(const char *path, int drive, bool view, const uint8_t held[6]) {
+    if (g_ovk.open) return false;
+    coco_machine_release_all_keys();
+    coco_boot_flush_drives();
+    const char *leaf = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    if (drive >= 0) {
+        struct disk_file f = { (unsigned)drive, path };
+        char name[16];
+        snprintf(name, sizeof name, "%.*s", (int)strcspn(path, ":"), path);
+        if ((view ? text_editor_open_view(path, fill_disk_file, &f)
+                  : text_editor_open_disk(path, (unsigned)drive, caps_for(name))) != COCO_TEXT_OK) return false;
+    } else {
+        const struct ovl_file *k = nullptr;      // the settings files open as F11 opens them
+        for (const auto &e : k_files) if (!strcasecmp(e.path, path)) k = &e;
+        char *gen = nullptr;
+        const char *tmpl = k ? k->tmpl : "";
+        if (!tmpl && (gen = (char *)malloc(1024))) { settings_template(gen, 1024); tmpl = gen; }
+        bool ok = text_editor_open(k ? k->path : path, k ? k->name : leaf, tmpl ? tmpl : "", k && k->tidy,
+                                   k ? !k->tidy : caps_for(leaf));
+        free(gen);
+        if (!ok) return false;
+    }
+    if (held) text_editor_hold(held);
+    g_ovk.open = g_edit_only = true;
+    g_ovk.held = 0;
+    return true;
+}
+
 bool disk_overlay_key(uint8_t mods, const uint8_t codes[6], uint32_t frame, bool *closed) {
     // PIZERO-146: while the editor is open every key is the editor's. When it
     // closes, the list takes the keyboard back as it stands, so the ESC that
     // closed the editor does not also close the overlay.
     if (text_editor_is_open()) {
         text_editor_key(mods, codes, frame);
+        bool shut = false;
         if (!text_editor_is_open()) {
             memcpy(g_ovk.prev, codes, 6);
             g_ovk.held = 0;
-            legend();
+            shut = g_edit_only;
+            if (shut) g_ovk.open = g_edit_only = false;
+            else legend();
         }
-        if (closed) *closed = false;
+        if (closed) *closed = shut;
         return true;
     }
     if (g_naming) {                          // PIZERO-193: the new-disk name prompt

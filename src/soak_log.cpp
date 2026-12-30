@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "ff.h"
 #include "f_util.h"
@@ -17,6 +18,7 @@
 
 static FIL *g_file;             // on the heap only while logging: pizero_wavmeas has no static RAM to spare
 static bool g_open;
+static char g_path[48];         // the running log's
 static uint32_t g_lines;        // telemetry seconds seen since begin
 
 static bool append(const char *text) {
@@ -58,6 +60,7 @@ extern "C" bool soak_log_begin(const char *fw, const char *env, bool watchdog_re
     fr = f_open(g_file, path, FA_WRITE | FA_CREATE_ALWAYS);
     if (fr != FR_OK) { Serial.printf("[soak] cannot open %s (%d)\r\n", path, fr); free(g_file); g_file = nullptr; return false; }
     g_open = true;
+    snprintf(g_path, sizeof g_path, "%s", path);
     g_lines = 0;
     char clock[40], src[24], head[352], board[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
     coco_boot_clock_text(clock, sizeof clock, src, sizeof src);
@@ -103,6 +106,17 @@ extern "C" void soak_log_tick(const char *run_line, const char *aud_line) {
 }
 
 extern "C" bool soak_log_active(void) { return g_open; }
+
+extern "C" bool soak_log_is(const char *path) { return g_open && !strcasecmp(path, g_path); }
+extern "C" void soak_log_release(void) { if (g_open) f_close(g_file); }
+extern "C" void soak_log_resume(void) {
+    if (!g_open) return;
+    FRESULT fr = f_open(g_file, g_path, FA_WRITE | FA_OPEN_APPEND);
+    if (fr == FR_OK) return;
+    Serial.printf("[soak] cannot reopen %s (%d): logging stops\r\n", g_path, fr);
+    free(g_file); g_file = nullptr;
+    g_open = false;
+}
 
 // PIZERO-208: the card keeps a list of the boards it has been in. A line is
 // added only when this board differs from the last one listed, so a card

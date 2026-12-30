@@ -22,7 +22,8 @@ static bool first(const char *folder, const char *pat, const char *ext, char *na
     }
     return name[0] != 0;
 }
-static const struct fnm_card k = { is_file, first };
+static bool is_folder(const char *p) { return !strcasecmp(p, "0:/coco") || !strcasecmp(p, "0:/coco/GAMES"); }
+static const struct fnm_card k = { is_file, is_folder, first };
 
 static void find(const char *name, const char *ext, const char *want) {
     char path[BRW_PATH_MAX] = "";
@@ -61,6 +62,28 @@ static void test_wildcards(void) {
     find("GAMES/Z*", "BAS", "0:/coco/GAMES/ZAX.BAS");
     find("Q*", "BAS", NULL);
 }
+static void fresh(const char *name, const char *want) {
+    char path[BRW_PATH_MAX] = "";
+    bool ok = fnm_new(&k, "0:/coco", name, "TXT", path, sizeof path);
+    TEST_ASSERT_EQUAL_MESSAGE(want != NULL, ok, name);
+    if (want) TEST_ASSERT_EQUAL_STRING(want, path);
+}
+static void test_new(void) {                                // PIZERO-378
+    fresh("NOTES", "0:/coco/NOTES.TXT");
+    fresh("My notes.md", "0:/coco/My notes.md");
+    fresh("LICENSE.", "0:/coco/LICENSE");
+    fresh("GAMES/HINTS", "0:/coco/GAMES/HINTS.TXT");
+    fresh("/TOP", "0:/TOP.TXT");
+    fresh("NOPE/HINTS", NULL);                              // no such folder
+    fresh("STORY/TXT", "0:/coco/STORY.TXT");
+    fresh("GAMES", "0:/coco/GAMES.TXT");
+    fresh("GAMES.", NULL);                                  // that is a folder
+    fresh("A*", NULL);
+    fresh("A|B", NULL);
+    fresh(".HID", NULL);
+    fresh("", NULL);
+    fresh("/", NULL);
+}
 static void drive(const char *in, bool ok, unsigned d, const char *out) {
     char s[32]; unsigned n = 9;
     strcpy(s, in);
@@ -93,6 +116,7 @@ int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_find);
     RUN_TEST(test_wildcards);
+    RUN_TEST(test_new);
     RUN_TEST(test_drive);
     RUN_TEST(test_stand_in);
     return UNITY_END();

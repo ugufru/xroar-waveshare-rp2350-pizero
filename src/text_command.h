@@ -1,5 +1,5 @@
 // text_command.h: a BASIC command that takes one optional string, does one
-// thing on the card and may print a line: CD (PIZERO-365). Pure logic,
+// thing on the card and may print a line: CD (PIZERO-365), EDIT (378). Pure logic,
 // host-tested with the real ROMs in test/test_coco3_boot. How a command
 // runs: lib/coco_machine/src/basic_words.h.
 
@@ -20,6 +20,7 @@ typedef int (*txtc_fn)(struct basic_ctx *c, const char *arg, char *reply, size_t
 struct txtc {
     txtc_fn run;
     uint8_t step;
+    uint16_t wait;                  // then pause this long (BASIC_R_DELAY), before the next statement
     uint16_t outpos;
     char arg[256], out[128];
 };
@@ -52,10 +53,21 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
     }
     default:
         if (t->out[t->outpos]) { c->a = (uint8_t)t->out[t->outpos++]; basic_call(c, BASIC_R_PUT); return true; }
+        if (t->wait) { c->x = t->wait; t->wait = 0; basic_call(c, BASIC_R_DELAY); return true; }
         basic_done(c);
         return false;
     }
 }
+
+// EDIT is Extended BASIC's too: EDIT 10 edits line 10. Ours is followed by a
+// string, so never by a digit, a dot or nothing.
+static inline bool txtc_edit_is_ours(struct basic_ctx *c) {
+    uint8_t t = c->peek(basic_peek16(c, BASIC_CHARAD));
+    return !basic_at_end(c) && t != '.' && !(t >= '0' && t <= '9');
+}
+// Long enough that the main loop has opened the editor, and so stopped the
+// machine, before the next statement: over a frame at double speed.
+#define TXTC_EDIT_WAIT 5000
 
 // Disk BASIC's count of files open on a drive: the first byte of its copy of
 // the drive's FAT (disk11.rom $C755, $C79D). Moving then would write one

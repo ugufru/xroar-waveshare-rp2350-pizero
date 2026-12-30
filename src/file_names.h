@@ -30,6 +30,7 @@ static inline char fnm_up(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32)
 struct fnm_card {
     // Is this a file (not a folder)?
     bool (*is_file)(const char *path);
+    bool (*is_folder)(const char *path);        // not asked about the top of the card
     // The first file in folder, by name, that matches pattern (* and ?): one
     // ending in .ext if there is any (fnm_better), read in one pass.
     bool (*first)(const char *folder, const char *pattern, const char *ext, char *name, size_t n);
@@ -106,6 +107,32 @@ static inline bool fnm_find(const struct fnm_card *c, const char *here, const ch
     strcpy(other, name);
     other[s - name] = '.';
     return brw_go(here, other, path, n) && !brw_is_root(path) && fnm_try(c, path, n, "");
+}
+
+// The path for a file that does not exist yet, by the same rules: its folder
+// must be there. fnm_find comes first; this does not look for the file.
+static inline bool fnm_new(const struct fnm_card *c, const char *here, const char *name, const char *ext, char *path, size_t n) {
+    size_t l = strlen(name);
+    char other[256], dir[BRW_PATH_MAX];
+    if (!l || l >= sizeof other || name[l - 1] == '/' || strpbrk(name, "*?<>|\"\\:")) return false;
+    strcpy(other, name);
+    for (int again = 0; again < 2; again++) {
+        if (!brw_go(here, other, path, n) || brw_is_root(path)) return false;
+        snprintf(dir, sizeof dir, "%s", path);
+        brw_up(dir);
+        if (brw_is_root(dir) || c->is_folder(dir)) {
+            char *leaf = strrchr(path, '/') + 1;
+            size_t k = strlen(path);
+            if (leaf[0] == '.') return false;
+            if (path[k - 1] == '.') path[k - 1] = '\0';
+            else if (*ext && !strchr(leaf, '.') && (size_t)snprintf(path + k, n - k, ".%s", ext) >= n - k) return false;
+            return !c->is_folder(path);
+        }
+        char *s = strrchr(other, '/');              // GAME/BAS, with no folder GAME
+        if (!s || s == other || strlen(s + 1) > 3 || strchr(s + 1, '.')) return false;
+        *s = '.';
+    }
+    return false;
 }
 
 // What Disk BASIC sees of the name, 8 + 3 at $094C. Its own reading when it

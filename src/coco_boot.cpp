@@ -39,6 +39,7 @@ extern "C" {
 #include "drive_browse.h"       // PIZERO-293: card paths, host-tested
 #include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
 #include "dir_command.h"        // PIZERO-359: DIR, host-tested
+#include "soak_log.h"           // PIZERO-379: reading the log that is running
 #include "decb_steps.h"         // PIZERO-350: LOAD from a folder, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
@@ -569,13 +570,14 @@ extern "C" bool coco_boot_clock_text(char *out, size_t n, char *src, size_t src_
 // PIZERO-296: a file longer than max is refused, not cut short. Truncating
 // it let a save (the editor, F8, the volume keys) write back only the first
 // max bytes and lose the rest.
-extern "C" int coco_boot_read_text(const char *path, char *buf, uint32_t max, uint32_t *len) {
+static int read_text(const char *path, char *buf, uint32_t max, uint32_t *len, bool tail) {
     *len = 0;
     FIL f;
     FRESULT fo = f_open(&f, path, FA_READ);
     if (fo == FR_NO_FILE || fo == FR_NO_PATH) return COCO_TEXT_MISSING;
     if (fo != FR_OK) return COCO_TEXT_ERROR;
-    if (f_size(&f) > max) {
+    if (tail && f_size(&f) > max && f_lseek(&f, f_size(&f) - max) != FR_OK) { f_close(&f); return COCO_TEXT_ERROR; }
+    if (!tail && f_size(&f) > max) {
         Serial.printf("[text] %s: %lu bytes, over the %lu limit, not read\r\n", path,
                       (unsigned long)f_size(&f), (unsigned long)max);
         f_close(&f);
@@ -587,6 +589,25 @@ extern "C" int coco_boot_read_text(const char *path, char *buf, uint32_t max, ui
     if (fr != FR_OK) return COCO_TEXT_ERROR;
     *len = br;
     return COCO_TEXT_OK;
+}
+
+extern "C" int coco_boot_read_text(const char *path, char *buf, uint32_t max, uint32_t *len) {
+    return read_text(path, buf, max, len, false);
+}
+
+// PIZERO-379: a log, to look at. The one being written is let go of while it
+// is read; one over max gives its last lines, from the start of a line.
+extern "C" bool coco_boot_is_log(const char *path) { return !strncasecmp(path, "0:/coco/log/", 12); }
+extern "C" int coco_boot_read_log(const char *path, char *buf, uint32_t max, uint32_t *len) {
+    bool live = soak_log_is(path);
+    if (live) soak_log_release();
+    int rc = read_text(path, buf, max, len, true);
+    if (live) soak_log_resume();
+    if (rc == COCO_TEXT_OK && *len == max) {
+        const char *nl = (const char *)memchr(buf, '\n', max);
+        if (nl) { uint32_t k = (uint32_t)(nl + 1 - buf); memmove(buf, nl + 1, max - k); *len = max - k; }
+    }
+    return rc;
 }
 
 extern "C" bool coco_boot_load_text(const char *path, char *buf, uint32_t max, uint32_t *len) {
@@ -633,6 +654,28 @@ extern "C" int coco_boot_dsk_read_text(unsigned d, const char *name, char *buf, 
     return rc;
 }
 
+// PIZERO-380: the editor's save into a disk. The caller has made sure that
+// the CoCo has no file open on it.
+static int dsk_write_cb(void *ctx, unsigned t, unsigned s, const uint8_t in[256]) {
+    return coco_boot_disk_write_sector(*(unsigned *)ctx, t, s, in);
+}
+extern "C" int coco_boot_dsk_write_text(unsigned d, const char *name, const char *buf, uint32_t len) {
+    char leaf[16], n11[11];
+    snprintf(leaf, sizeof leaf, "%s", name);
+    if (char *colon = strrchr(leaf, ':')) *colon = '\0';
+    if (d >= COCO_NDRIVE || !coco_boot_drive_path(d) || coco_boot_drive_is_dir(d) || coco_boot_drive_protected(d)
+        || !rsdos_name11(leaf, n11)) return COCO_TEXT_ERROR;
+    struct { uint8_t sec[256], fat[256]; } *w = (decltype(w))malloc(sizeof *w);
+    if (!w) return COCO_TEXT_ERROR;
+    uint8_t type = !memcmp(n11 + 8, "BAS", 3) ? 0 : !memcmp(n11 + 8, "ASM", 3) ? 3 : 1;
+    unsigned drive = d;
+    int rc = rsdos_write_text(dsk_read_cb, dsk_write_cb, &drive, n11, type, buf, len, w->sec, w->fat);
+    free(w);
+    coco_boot_flush_drives();
+    Serial.printf("[save] %s in drive %u: %lu bytes, %s (%d)\r\n", leaf, d, (unsigned long)len, rc ? "FAILED" : "saved", rc);
+    return rc == RSDOS_OK ? COCO_TEXT_OK : rc == RSDOS_FULL ? COCO_TEXT_TOO_BIG : COCO_TEXT_ERROR;
+}
+
 // PIZERO-296: can the editor open this file without changing what it does
 // not show? Too big (over max) or CR line ends (the editor would join its
 // lines and save them back as LF, until PIZERO-295) say no. *size is set
@@ -643,6 +686,8 @@ extern "C" int coco_boot_text_check(const char *path, uint32_t max, uint32_t *si
     struct { FIL f; char head[512]; } *w = (decltype(w))malloc(sizeof *w);
     if (!w) return COCO_TEXT_ERROR;
     int rc = COCO_TEXT_OK;
+    bool live = soak_log_is(path);               // PIZERO-379
+    if (live) soak_log_release();
     FRESULT fo = f_open(&w->f, path, FA_READ);
     if (fo == FR_NO_FILE || fo == FR_NO_PATH) rc = COCO_TEXT_MISSING;
     else if (fo != FR_OK) rc = COCO_TEXT_ERROR;
@@ -652,9 +697,11 @@ extern "C" int coco_boot_text_check(const char *path, uint32_t max, uint32_t *si
         FRESULT fr = f_read(&w->f, w->head, sizeof w->head, &br);
         f_close(&w->f);
         if (fr != FR_OK) rc = COCO_TEXT_ERROR;
-        else if (*size > max) rc = COCO_TEXT_TOO_BIG;
+        else if (br && !decb_is_text((const uint8_t *)w->head, (int)br)) rc = COCO_TEXT_BINARY;
+        else if (*size > max) rc = coco_boot_is_log(path) ? COCO_TEXT_OK : COCO_TEXT_TOO_BIG;
         else if (tl_convention(w->head, (int)br) == TL_CR) rc = COCO_TEXT_CR;
     }
+    if (live) soak_log_resume();
     free(w);
     return rc;
 }
@@ -1849,6 +1896,13 @@ static bool ff_is_file(const char *path) {
     return ok;
 }
 
+static bool ff_is_folder(const char *path) {
+    FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
+    bool ok = fi && f_stat(path, fi) == FR_OK && (fi->fattrib & AM_DIR);
+    free(fi);
+    return ok;
+}
+
 static bool ff_first(const char *folder, const char *pattern, const char *ext, char *name, size_t n) {
     struct ws { DIR d; FILINFO fi; } *w = (struct ws *)malloc(sizeof(struct ws));
     if (!w) return false;
@@ -1888,7 +1942,7 @@ static int ff_read(void *f, uint32_t off, uint8_t *out, int n) {
 
 static void ff_close(void *f) { f_close((FIL *)f); free(f); }
 
-const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_first }, ff_open, ff_read, ff_close };
+const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_is_folder, ff_first }, ff_open, ff_read, ff_close };
 
 // ---- CD (PIZERO-365, 372): go somewhere, by putting it in the drive ----
 

@@ -123,6 +123,7 @@ extern "C" {
 #include "dir_command.h"       // PIZERO-359
 #include "text_command.h"      // PIZERO-365
 #include "decb_steps.h"        // PIZERO-350
+#include "rsdos_file.h"        // PIZERO-380
 #include "drive_browse.h"
 #include "dsk_catalog.h"   // PIZERO-81a
 #include "disk_overlay.h"  // PIZERO-81/114: F12 disk drives overlay
@@ -1696,8 +1697,9 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1, BW_DIR, BW_CD };
-static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD } };
+enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT };
+static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD },
+    { "\xB6", BW_EDIT } };
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
@@ -1969,7 +1971,62 @@ static int cd_run(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
     return 0;
 }
 
+// PIZERO-378: EDIT"NOTES". Say what is wrong, or ask loop() to open the
+// editor before the next frame; TXTC_EDIT_WAIT holds BASIC until then.
+static char g_edit_path[BRW_PATH_MAX];            // "" for nothing asked
+static int  g_edit_drive = -1;                    // a file inside this drive's disk
+static bool g_edit_view;                          // which may only be looked at
+static int edit_run(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+    char name[256];
+    unsigned d = c->peek(DECB_DEFDRV) & 3;
+    snprintf(name, sizeof name, "%s", arg ? arg : "");
+    if (!fnm_drive(name, &d) || !name[0]) return DECBS_E_FN;
+    const char *here = coco_boot_files.folder(d);
+    if (!here && name[0] != '/') {                // in a disk (PIZERO-380)
+        if (!coco_boot_drive_path(d)) { snprintf(reply, n, "DRIVE %u IS EMPTY\r", d); return 0; }
+        uint8_t e[32];
+        if (!rsdos_name11(name, (char *)e)) return DECBS_E_FN;
+        if (!strpbrk(name, "./")) memcpy(e + 8, "TXT", 3);
+        rsdos_entry_name(e, d, g_edit_path, sizeof g_edit_path);
+        // With a file open there, Disk BASIC has its own copy of the FAT.
+        g_edit_view = decb_files_open(c, d) || coco_boot_drive_protected(d);
+        g_edit_drive = (int)d;
+        char *buf = (char *)malloc(4096);         // can it be read? the editor's limit
+        uint32_t len = 0;
+        int rc = buf ? coco_boot_dsk_read_text(d, g_edit_path, buf, 4096, &len) : COCO_TEXT_ERROR;
+        bool text = rc != COCO_TEXT_OK || !len || decb_is_text((const uint8_t *)buf, len < 512 ? (int)len : 512);
+        free(buf);
+        if (rc == COCO_TEXT_OK && text) return 0;
+        if (rc == COCO_TEXT_MISSING && !g_edit_view) return 0;      // a new one
+        g_edit_path[0] = '\0';
+        if (rc == COCO_TEXT_MISSING) {
+            if (!coco_boot_drive_protected(d)) return BASIC_E_AO;
+            snprintf(reply, n, "THIS DISK IS READ-ONLY\r");
+            return 0;
+        }
+        if (rc == COCO_TEXT_TOO_BIG) { snprintf(reply, n, "TOO BIG TO EDIT: LIMIT 4K\r"); return 0; }
+        if (!text) { snprintf(reply, n, "NOT A TEXT FILE\r"); return 0; }
+        return BASIC_E_IO;
+    }
+    if (!here) here = BRW_ROOT;
+    char path[BRW_PATH_MAX];
+    if (!fnm_find(&coco_boot_files.names, here, name, "TXT", path, sizeof path)
+        && !fnm_new(&coco_boot_files.names, here, name, "TXT", path, sizeof path)) return BASIC_E_NE;
+    if (strlen(path) + 5 > sizeof path) return DECBS_E_FN;      // room for .tmp when it is saved
+    uint32_t size = 0;
+    switch (coco_boot_text_check(path, 4096, &size)) {
+    case COCO_TEXT_TOO_BIG: snprintf(reply, n, "TOO BIG TO EDIT: %luK, LIMIT 4K\r", (unsigned long)((size + 1023) / 1024)); return 0;
+    case COCO_TEXT_BINARY:  snprintf(reply, n, "NOT A TEXT FILE\r"); return 0;
+    case COCO_TEXT_ERROR:   return BASIC_E_IO;
+    default: break;
+    }
+    g_edit_drive = -1;
+    snprintf(g_edit_path, sizeof g_edit_path, "%s", path);
+    return 0;
+}
+
 static int basic_start(int id, struct basic_ctx *c) {
+    if (id == BW_EDIT && !txtc_edit_is_ours(c)) return BASIC_LEAVE;
     if (id == BW_DIR) {                           // PIZERO-359
         // In one piece, with the card's half behind it. No memory: the ROM's DIR.
         g_dirc = (struct dirc *)malloc(sizeof *g_dirc + coco_boot_dir_ctx_size);
@@ -1977,10 +2034,11 @@ static int basic_start(int id, struct basic_ctx *c) {
         dirc_begin(g_dirc, &coco_boot_dir_src, g_dirc + 1, c->peek(0x095A) & 3, IS_COCO3());
         return BASIC_RUN;
     }
-    if (id == BW_CD) {
+    if (id == BW_CD || id == BW_EDIT) {
         g_txtc = (struct txtc *)malloc(sizeof *g_txtc);
         if (!g_txtc) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
-        txtc_begin(g_txtc, cd_run);
+        txtc_begin(g_txtc, id == BW_CD ? cd_run : edit_run);
+        if (id == BW_EDIT) g_txtc->wait = TXTC_EDIT_WAIT;
         return BASIC_RUN;
     }
     // PIZERO-374: RESTART is CTRL-ESC's reboot, without the question. loop()
@@ -3084,6 +3142,10 @@ void loop() {
 
     g_frame_count++;
     uint32_t a, b, c, d;
+    if (g_edit_path[0]) {                         // PIZERO-378: BASIC's EDIT asked
+        if (disk_overlay_edit(g_edit_path, g_edit_drive, g_edit_view, g_kb_codes)) g_audio_paused = true;
+        g_edit_path[0] = '\0';
+    }
     if (disk_overlay_is_open()) {
         // PIZERO-81c: the machine is paused under the overlay. No keys, no
         // cycles, no render or blit; the overlay redraws only on change. USB,

@@ -34,6 +34,12 @@ void soak_log_tick(const char *run_line, const char *aud_line);
 
 bool soak_log_active(void);
 
+// PIZERO-379: the running log is held open, which keeps readers out. Is path
+// it? Then let go of it to be read, and take it back straight after.
+bool soak_log_is(const char *path);
+void soak_log_release(void);
+void soak_log_resume(void);
+
 // PIZERO-208: add this board to /coco/log/boards.txt when it is not the last
 // board listed there, so a card records which boards it has been in.
 void soak_log_note_board(const char *fw);

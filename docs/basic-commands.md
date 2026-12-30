@@ -152,6 +152,19 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
 - **The pretend floppy of a folder is built when Disk BASIC first asks for it**, not
   by CD: it opens every file.
 
+## EDIT (PIZERO-378)
+
+- **A ROM command can be shared by what follows it.** `EDIT 10` is Extended
+  BASIC's; `txtc_edit_is_ours` takes `EDIT` followed by anything but a digit, a
+  dot or nothing, and `start` returns `BASIC_LEAVE` for the rest **[T]**.
+- **A command that opens a screen of ours** asks `loop()` to do it before the
+  next frame, and calls the ROM's delay for over a frame meanwhile. The machine
+  is paused by then, so the next statement runs when the screen closes **[T]**.
+
+- **Writing to a disk image behind Disk BASIC's back is safe only with no file
+  open on that drive** (`$0800` + 74 for each drive is 0). It then reads the FAT
+  from the disk again at the next command (`$C79D`) **[T]**.
+
 ## Commands that are not about disks
 
 | Command | Does | State |

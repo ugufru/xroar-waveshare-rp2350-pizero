@@ -26,6 +26,7 @@
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
+#include "../../src/rsdos_file.h"
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -883,16 +884,22 @@ static int cd_fake(struct basic_ctx *c, const char *arg, char *reply, size_t n) 
     if (!arg) snprintf(reply, n, "/COCO\r");
     return arg && !strcmp(arg, "NOPE") ? BASIC_E_NE : 0;
 }
+static int ed_fake(struct basic_ctx *, const char *arg, char *, size_t) {
+    snprintf(g_cd_log, sizeof g_cd_log, "E:%s", arg ? arg : "(none)");
+    return 0;
+}
 static int dc_start(int id, struct basic_ctx *c) {
-    g_dc_id = id;
-    if (id == 2) txtc_begin(&g_tc, cd_fake);
+    if (id == 3 && !txtc_edit_is_ours(c)) return BASIC_LEAVE;
+    g_dc_id = id == 3 ? 2 : id;
+    if (id == 3) { txtc_begin(&g_tc, ed_fake); g_tc.wait = TXTC_EDIT_WAIT; }
+    else if (id == 2) txtc_begin(&g_tc, cd_fake);
     else dirc_begin(&g_dc, &k_ff, NULL, c->peek(0x095A), true);
     return BASIC_RUN;
 }
 static bool dc_step(struct basic_ctx *c) { return g_dc_id == 2 ? txtc_step(&g_tc, c) : dirc_step(&g_dc, c); }
 static void dc_cancel(void) { dirc_close(&g_dc); g_dc_cancels++; }
-static const struct basic_word k_dc_words[] = { { "\xCE", 1 }, { "CD", 2 } };
-static const struct basic_commands k_dc = { k_dc_words, 2, dc_start, dc_step, dc_cancel };
+static const struct basic_word k_dc_words[] = { { "\xCE", 1 }, { "CD", 2 }, { "\xB6", 3 } };
+static const struct basic_commands k_dc = { k_dc_words, 3, dc_start, dc_step, dc_cancel };
 
 static void dc_landed(void) {
     struct c3_regs r;
@@ -1035,6 +1042,24 @@ static void test_cd_command(void) {
     cd_check("CD=5:PRINT CD*2", "", " 10");
     cd_check("DRIVE 1:CD\"X\":DRIVE 0", "1:X", "OK");
     cd_check("IF 1=1 THEN CD ELSE CD\"Y\"", "0:(none)", "/COCO");
+    // PIZERO-378: EDIT with a name is ours, and holds BASIC for over a frame.
+    cd_check("EDIT\"NOTES.TXT\"", "E:NOTES.TXT", "OK");
+    cd_check("A$=\"N\":EDIT A$+\"/TXT\":PRINT\"AFTER\"", "E:N/TXT", "AFTER");
+    cd_check("EDIT\"A\"X", "", "?SN ERROR");
+    cd_check("EDIT CHR$(65)", "E:A", "OK");
+    type("NEW\n5 FOR I=1 TO 999:NEXT\n10 EDIT\"Q\":PRINT\"AFT\"+\"ER\"\n20 PRINT\"HI\"\nPOKE 65497,0\nCLS\n");
+    g_cd_log[0] = 0;
+    type("RUN\n");
+    TEST_ASSERT_EQUAL_STRING("", g_cd_log);                // still in the loop
+    for (int i = 0; i < 200 && !g_cd_log[0]; i++) run_fields(1);
+    TEST_ASSERT_EQUAL_STRING("E:Q", g_cd_log);
+    SEES_NOT("AFTER");
+    run_fields(30); SEES("AFTER"); SEES("HI");
+    type("POKE 65496,0\n");
+    g_cd_log[0] = 0;                                       // and a line number is the ROM's
+    type("CLS\nEDIT 20\n"); run_fields(30); print_screen();
+    SEES("20 PRINT\"HI\""); TEST_ASSERT_EQUAL_STRING("", g_cd_log);
+    type("\n"); run_fields(30); type("CLS\nPRINT 6*7\n"); run_fields(30); SEES(" 42");
     type("OPEN\"O\",#1,\"F\"\n"); run_fields(400);                  // a file open on this drive
     TEST_ASSERT_EQUAL_UINT8(1, lmem(0x0800));
     g_cd_log[0] = 0;
@@ -1059,6 +1084,7 @@ static const struct memfile *ld_at(const char *p) {
 }
 static const char *ld_folder(unsigned d) { return d ? NULL : g_ld_here; }
 static bool ld_is_file(const char *p) { return ld_at(p) != NULL; }
+static bool ld_is_folder(const char *) { return false; }
 static bool ld_first(const char *folder, const char *pat, const char *ext, char *name, size_t n) {
     name[0] = 0;
     for (int i = 0; i < g_nmem; i++) {
@@ -1083,7 +1109,7 @@ static int ld_read(void *f, uint32_t off, uint8_t *out, int n) {
     return n;
 }
 static void ld_close(void *) { g_ld_opens--; }
-static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_first }, ld_open, ld_read, ld_close };
+static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_is_folder, ld_first }, ld_open, ld_read, ld_close };
 static bool ld_routine(struct basic_ctx *c) { return decbs_routine(&g_ld, c); }
 static const struct basic_commands k_ldc = { k_dc_words, 0, dc_start, dc_step, dc_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
@@ -1190,6 +1216,19 @@ static void test_folder_files(void) {
     type("NEW\n");
     ld_do("RUN\"D\"", "ONDISK", 200);
     ld_do("RUN\"/COCO/GAMES/ZAX*\"", "REMIX", 100);
+    // PIZERO-380: a file the editor writes into the disk between commands is
+    // one Disk BASIC reads, saves beside and kills.
+    static uint8_t es[256], ef[256];
+    static const char prog[] = "10 PRINT\"EDITED\"\r";
+    auto erd = [](void *, unsigned t, unsigned s, uint8_t o[256]) { return img_read(0, t, s, o); };
+    auto ewr = [](void *, unsigned t, unsigned s, const uint8_t i[256]) { return img_write(0, t, s, i); };
+    TEST_ASSERT_EQUAL_INT(0, rsdos_write_text(erd, ewr, NULL, "TEST    BAS", 0, prog, sizeof prog - 1, es, ef));
+    ld_do("RUN\"TEST\"", "EDITED", 200);
+    ld_do("SAVE\"MORE\":PRINT\"SAVED\"", "SAVED", 300);
+    ld_do("RUN\"D\"", "ONDISK", 200);
+    ld_do("RUN\"MORE\"", "EDITED", 200);
+    ld_do("PRINT FREE(0)", " 65", 100);
+    ld_do("KILL\"TEST.BAS\":PRINT FREE(0)", " 66", 200);
     int w = g_ld_writes;
     ld_do("SAVE\"/COCO/X\"", "?FN ERROR", 200);
     ld_do("KILL\"/COCO/X.BAS\"", "?FN ERROR", 200);
