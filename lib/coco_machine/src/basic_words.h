@@ -82,6 +82,11 @@ struct basic_commands {
     int  (*start)(int id, struct basic_ctx *c);     // BASIC_*; after RUN comes the first step
     bool (*step)(struct basic_ctx *c);              // false when the command is over
     void (*cancel)(void);           // forget the command in progress, if any
+    // Disk BASIC's own routines (PIZERO-350): the CPU landed somewhere in
+    // `blocks` (bit n: the 2 KB at n * $800). True if it did the work.
+    uint32_t blocks;
+    bool (*routine)(struct basic_ctx *c);
+    void (*reset)(void);            // the machine was reset: close everything
 };
 
 static inline uint16_t basic_peek16(struct basic_ctx *c, uint16_t a) {
@@ -113,7 +118,7 @@ static inline int basic_landed(const struct basic_commands *k, bool on, bool *ac
         else basic_done(c);                     // forgotten part way: end it quietly
         return BASIC_RUN;
     }
-    if (c->pc != BASIC_STATEMENT) return BASIC_LEAVE;
+    if (c->pc != BASIC_STATEMENT) return on && k->routine && k->routine(c) ? BASIC_RUN : BASIC_LEAVE;
     if (*active) { k->cancel(); *active = false; }
     if (!on) return BASIC_LEAVE;
     uint16_t args, at = basic_peek16(c, BASIC_CHARAD);

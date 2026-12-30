@@ -22,6 +22,7 @@
 #include "../../lib/coco_machine/src/basic_words.h"
 #include "../../src/dir_command.h"
 #include "../../src/text_command.h"
+#include "../../src/decb_steps.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -1045,6 +1046,160 @@ static void test_cd_command(void) {
     c3_set_traps(0, NULL);
 }
 
+// PIZERO-350, 351, 364: files in a folder, read by Disk BASIC's own LOAD,
+// LOADM and OPEN with decb_steps.h under them. g_mem is the card; names in it
+// are whole paths. The disk in the drive is g_img, which nothing may write to.
+static const char *g_ld_here;                              // NULL: drive 0 is a disk
+static int g_ld_opens, g_ld_writes;
+static struct decbs g_ld;
+static bool g_ld_active;
+static const struct memfile *ld_at(const char *p) {
+    for (int i = 0; i < g_nmem; i++) if (!strcasecmp(g_mem[i].name, p)) return &g_mem[i];
+    return NULL;
+}
+static const char *ld_folder(unsigned d) { return d ? NULL : g_ld_here; }
+static bool ld_is_file(const char *p) { return ld_at(p) != NULL; }
+static bool ld_first(const char *folder, const char *pat, const char *ext, char *name, size_t n) {
+    name[0] = 0;
+    for (int i = 0; i < g_nmem; i++) {
+        char dir[96];
+        const char *leaf = brw_leaf(g_mem[i].name);
+        snprintf(dir, sizeof dir, "%s", g_mem[i].name); brw_up(dir);
+        if (!strcasecmp(dir, folder) && fnm_matches(pat, leaf, ext) && fnm_better(leaf, name, ext)) snprintf(name, n, "%s", leaf);
+    }
+    return name[0] != 0;
+}
+static void *ld_open(const char *p, uint32_t *size) {
+    const struct memfile *m = ld_at(p);
+    if (!m) return NULL;
+    *size = m->size; g_ld_opens++;
+    return (void *)m;
+}
+static int ld_read(void *f, uint32_t off, uint8_t *out, int n) {
+    const struct memfile *m = (const struct memfile *)f;
+    if (off >= m->size) return 0;
+    if ((uint32_t)n > m->size - off) n = (int)(m->size - off);
+    memcpy(out, m->data + off, (size_t)n);
+    return n;
+}
+static void ld_close(void *) { g_ld_opens--; }
+static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_first }, ld_open, ld_read, ld_close };
+static bool ld_routine(struct basic_ctx *c) { return decbs_routine(&g_ld, c); }
+static const struct basic_commands k_ldc = { k_dc_words, 0, dc_start, dc_step, dc_cancel, DECBS_BLOCKS, ld_routine, NULL };
+static void ld_landed(void) {
+    struct c3_regs r;
+    c3_regs(&r);
+    struct basic_ctx c;
+    c.peek = dc_peek; c.poke = lpoke;
+    c.pc = r.pc; c.s = r.s; c.x = r.x; c.a = r.a; c.b = r.b;
+    if (basic_landed(&k_ldc, true, &g_ld_active, &c) != BASIC_RUN) return;
+    r.pc = c.pc; r.s = c.s; r.x = c.x; r.a = c.a; r.b = c.b;
+    c3_set_regs(&r);
+}
+static int ld_img_read(unsigned d, unsigned t, unsigned s, uint8_t *o) { return g_ld_here ? 1 : img_read(d, t, s, o); }
+static int ld_img_write(unsigned d, unsigned t, unsigned s, const uint8_t *in) {
+    if (g_ld_here) return 1;
+    g_ld_writes++;
+    return img_write(d, t, s, in);
+}
+static void ld_do(const char *cmd, const char *want, int fields) {
+    type("CLS\n"); type(cmd); type("\n");
+    run_fields(fields);
+    if (!screen_has(want)) { printf("  %s: wanted %s\n", cmd, want); print_screen(); }
+    TEST_ASSERT_TRUE_MESSAGE(screen_has(want), cmd);
+}
+static void test_folder_files(void) {
+    static uint8_t dos[8192];
+    const char *dir = getenv("COCO_ROM_DIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/disk11.rom", dir ? dir : "");
+    FILE *fp = fopen(path, "rb");
+    size_t n = fp ? fread(dos, 1, sizeof dos, fp) : 0;
+    if (fp) fclose(fp);
+    if (!load_rom() || n != sizeof dos) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom and disk11.rom");
+    // 10 PRINT"TOKENS", tokenized
+    static const uint8_t bas[] = { 0xFF, 0x00, 0x10, 0x26, 0x0F, 0x00, 0x0A, 0x87, '"', 'T', 'O', 'K',
+                                   'E', 'N', 'S', '"', 0x00, 0x00, 0x00 };
+    static const char remix[] = "10 PRINT\"REMIX\"\r", more[] = "20 PRINT\"MERGED\"\r", game[] = "10 PRINT\"SLASH\"\r";
+    static uint8_t bin[5 + 5000 + 5];
+    memset(bin, 0, sizeof bin);
+    bin[1] = 5000 >> 8; bin[2] = 5000 & 0xFF; bin[3] = 0x40;
+    for (int i = 0; i < 5000; i++) bin[5 + i] = (uint8_t)(i * 7 + (i >> 8));
+    bin[5] = 0x39;
+    bin[5005] = 0xFF; bin[5008] = 0x40;
+    static char big[200000], text[512];                    // past any floppy: 1000 lines
+    for (int i = 0; i < 200000; i++) big[i] = i % 200 == 199 ? '\r' : (char)('0' + i / 200 % 10);
+    for (int i = 0; i < 512; i++) text[i] = i % 32 == 31 ? '\r' : (char)('A' + i / 32);
+    g_nmem = 0;
+    mem_add("0:/coco/hello.bas", bas, sizeof bas);
+    mem_add("0:/coco/Games/Zaxxon Remix.bas", remix, sizeof remix - 1);
+    mem_add("0:/coco/more lines.bas", more, sizeof more - 1);
+    mem_add("0:/coco/game.bas", game, sizeof game - 1);
+    mem_add("0:/coco/bin/a long program name.bin", bin, sizeof bin);
+    mem_add("0:/coco/big.dat", big, sizeof big);
+    mem_add("0:/coco/lines.txt", text, sizeof text);
+    mem_add("0:/coco/empty.txt", "", 0);
+    g_ld_here = "0:/coco"; g_ld_opens = g_ld_writes = 0; g_ld_active = false;
+    memset(&g_ld, 0, sizeof g_ld); g_ld.card = &k_ld;
+    memset(g_img, 0xFF, sizeof g_img);
+    memset(g_img + 17 * 18 * 256 + 256, 0, 256); memset(g_img + 17 * 18 * 256 + 256, 0xFF, 68);
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    c3_set_disk(dos, ld_img_read);
+    c3_set_disk_write(ld_img_write);
+    run_fields(240);
+    c3_set_traps((1u << (BASIC_STATEMENT >> 11)) | DECBS_BLOCKS, ld_landed);
+
+    ld_do("RUN\"HELLO\"", "TOKENS", 60);
+    ld_do("LOAD\"GAMES/ZAXXON REMIX\"", "OK", 60);         ld_do("RUN", "REMIX", 30);
+    ld_do("MERGE\"MORE LINES\"", "OK", 60);                ld_do("RUN", "MERGED", 30); SEES("REMIX");
+    ld_do("RUN\"GAME/BAS\"", "SLASH", 60);
+    ld_do("LOAD\"MOR*\"", "OK", 60);                       ld_do("LIST", "MERGED", 30); SEES_NOT("SLASH");
+    ld_do("LOAD\"HELLO.BAS:0\",R", "TOKENS", 60);
+    ld_do("LOAD\"NOPE\"", "?NE ERROR", 60);
+    ld_do("LOAD\"GAMES\"", "?NE ERROR", 60);
+    ld_do("LOAD\"HELLO:7\"", "?FN ERROR", 60);
+    ld_do("LOAD\"BIN/A*\"", "?FM ERROR", 60);
+    ld_do("LOADM\"HELLO.BAS\"", "?FM ERROR", 60);
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);                  // errors close too
+    ld_do("CLEAR200,&H3FFF:LOADM\"BIN/A LONG PROGRAM NAME\":EXEC:PRINT\"BACK\"", "BACK", 90);
+    for (int i = 0; i < 5000; i++) TEST_ASSERT_EQUAL_HEX8(bin[5 + i], c3_phys(0x14000 + i));
+    ld_do("LOADM\"/COCO/BIN/A*\",&H1000:PRINT\"MOVED\"", "MOVED", 90);
+    for (int i = 0; i < 5000; i++) TEST_ASSERT_EQUAL_HEX8(bin[5 + i], c3_phys(0x15000 + i));
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+
+    // Two files at once, to their ends; one is bigger than a disk.
+    type("NEW\n5 CLEAR 2000\n10 OPEN\"I\",#1,\"BIG\":OPEN\"I\",#2,\"LINES.TXT\":PRINT LOF(1);LOF(2)\n"
+         "20 IF EOF(1) THEN 40\n30 LINEINPUT#1,A$:N=N+1:L=L+LEN(A$):IF EOF(2)=0 THEN LINEINPUT#2,B$:M=M+1\n35 GOTO 20\n"
+         "40 PRINT N;L;LEFT$(A$,2);M;LEFT$(B$,2):CLOSE\n"
+         "50 OPEN\"I\",#1,\"EMPTY.TXT\":PRINT\"E\"EOF(1):CLOSE:PRINT\"END\"\n");
+    type("POKE 65497,0\nCLS\nRUN\n");
+    int waited = 0;
+    while (!screen_has("END") && !screen_has("ERROR") && waited < 9000) { run_fields(60); waited += 60; }
+    printf("  read 200000 bytes in %d fields\n", waited);
+    print_screen();
+    type("POKE 65496,0\n");
+    SEES(" 782  2"); SEES(" 1000  199000 99 16 PP"); SEES("E-1");
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+    ld_do("OPEN\"I\",#1,\"LINES.TXT\":OPEN\"I\",#1,\"BIG\"", "?AO ERROR", 60);
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+
+    // A real disk in the drive: its own files are the ROM's, a path is ours,
+    // and a path never writes to it.
+    g_ld_here = NULL;
+    type("NEW\n10 PRINT\"ONDISK\"\n"); type("SAVE\"D\"\n"); run_fields(300);
+    type("NEW\n");
+    ld_do("RUN\"D\"", "ONDISK", 200);
+    ld_do("RUN\"/COCO/GAMES/ZAX*\"", "REMIX", 100);
+    int w = g_ld_writes;
+    ld_do("SAVE\"/COCO/X\"", "?FN ERROR", 200);
+    ld_do("KILL\"/COCO/X.BAS\"", "?FN ERROR", 200);
+    ld_do("RENAME\"D.BAS\"TO\"/COCO/X.BAS\"", "?FN ERROR", 200);
+    ld_do("COPY\"D.BAS\"TO\"/COCO/X.BAS\"", "?FN ERROR", 200);
+    TEST_ASSERT_EQUAL_INT(w, g_ld_writes);
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
+    c3_set_traps(0, NULL);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_row_skip);
@@ -1058,5 +1213,6 @@ int main(int, char **) {
     RUN_TEST(test_basic_commands);
     RUN_TEST(test_dir_command);
     RUN_TEST(test_cd_command);
+    RUN_TEST(test_folder_files);
     return UNITY_END();
 }

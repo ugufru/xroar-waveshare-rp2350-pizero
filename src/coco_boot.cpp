@@ -39,6 +39,7 @@ extern "C" {
 #include "drive_browse.h"       // PIZERO-293: card paths, host-tested
 #include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
 #include "dir_command.h"        // PIZERO-359: DIR, host-tested
+#include "decb_steps.h"         // PIZERO-350: LOAD from a folder, host-tested
 
 #define COCO_NDRIVE 4           // drives 0-3 (PIZERO-114)
 #include "png_write.h"          // PIZERO-165, host-tested
@@ -1836,6 +1837,58 @@ extern "C" void HOT_FUNC(coco_boot_blit_vdg_pizero8)(uint8_t *fb, uint16_t *pal5
 
 extern "C" const uint8_t font_6847t1[];   // 128 glyphs x 12 rows
 extern "C" const uint8_t font_6847t2[];   // PIZERO-166: the card draws with ours
+
+// ---- files in folders, for Disk BASIC's own routines (PIZERO-350, decb_steps.h) ----
+
+static const char *ff_folder(unsigned d) { return coco_boot_drive_is_dir(d) ? g_dsk_path[d] : nullptr; }
+
+static bool ff_is_file(const char *path) {
+    FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
+    bool ok = fi && f_stat(path, fi) == FR_OK && !(fi->fattrib & AM_DIR);
+    free(fi);
+    return ok;
+}
+
+static bool ff_first(const char *folder, const char *pattern, const char *ext, char *name, size_t n) {
+    struct ws { DIR d; FILINFO fi; } *w = (struct ws *)malloc(sizeof(struct ws));
+    if (!w) return false;
+    name[0] = 0;
+    if (f_opendir(&w->d, folder) == FR_OK) {
+        while (f_readdir(&w->d, &w->fi) == FR_OK && w->fi.fname[0]) {
+            const char *f = w->fi.fname;
+            if (f[0] == '.' || (w->fi.fattrib & (AM_DIR | AM_HID | AM_SYS)) || strlen(f) >= n) continue;
+            if (fnm_matches(pattern, f, ext) && fnm_better(f, name, ext)) strcpy(name, f);
+        }
+        f_closedir(&w->d);
+    }
+    free(w);
+    return name[0] != 0;
+}
+
+static void *ff_open(const char *path, uint32_t *size) {
+    FIL *f = (FIL *)malloc(sizeof *f);
+    if (!f) { Serial.printf("[file] no memory to open %s\r\n", path); return nullptr; }
+    FRESULT fr = f_open(f, path, FA_READ);
+    if (fr != FR_OK) {
+        Serial.printf("[file] %s: %s (%d)\r\n", path, FRESULT_str(fr), fr);
+        free(f);
+        return nullptr;
+    }
+    *size = (uint32_t)f_size(f);
+    Serial.printf("[file] open %s, %lu bytes\r\n", path, (unsigned long)*size);
+    return f;
+}
+
+static int ff_read(void *f, uint32_t off, uint8_t *out, int n) {
+    FIL *fp = (FIL *)f;
+    UINT got = 0;
+    if (f_tell(fp) != off && f_lseek(fp, off) != FR_OK) return -1;
+    return f_read(fp, out, (UINT)n, &got) == FR_OK ? (int)got : -1;
+}
+
+static void ff_close(void *f) { f_close((FIL *)f); free(f); }
+
+const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_first }, ff_open, ff_read, ff_close };
 
 // ---- CD (PIZERO-365, 372): go somewhere, by putting it in the drive ----
 

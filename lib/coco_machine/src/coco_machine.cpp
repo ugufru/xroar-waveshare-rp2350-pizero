@@ -2575,13 +2575,15 @@ static bool g_cmds_on, g_cmd_active;
 
 static void commands_attach(void) {
 #ifdef CPU_TRAPS
-    if (g_m.cpu) g_m.cpu->trap_blocks = (g_cmds_on || g_cmd_active) ? UINT32_C(1) << (BASIC_STATEMENT >> 11) : 0;
+    if (g_m.cpu) g_m.cpu->trap_blocks = ((g_cmds_on || g_cmd_active) ? UINT32_C(1) << (BASIC_STATEMENT >> 11) : 0)
+                                        | (g_cmds_on ? g_cmds->blocks : 0);
 #endif
 }
 
 static void commands_forget(void) {              // the machine is being reset
     if (g_cmd_active) g_cmds->cancel();
     g_cmd_active = false;
+    if (g_cmds && g_cmds->reset) g_cmds->reset();
 }
 
 #ifdef CPU_TRAPS
@@ -2595,7 +2597,7 @@ static uint8_t guest_peek(uint16_t a) {
     if (a >= 0xFF00) return 0xFF;
     if (a < 0x8000 || g_m.sam_ty) return g_m.ram[a];
     if (a < 0xC000) return g_m.rom[a & 0x3FFF];
-    return 0xFF;
+    return g_m.cart_rom ? g_m.cart_rom[a & g_m.cart_mask] : 0xFF;
 }
 
 // The other way: RAM only.
@@ -2609,10 +2611,13 @@ static void guest_poke(uint16_t a, uint8_t v) {
 }
 
 static void guest_landed(struct MC6809 *cpu) {
-    if (cpu->reg_pc != BASIC_STATEMENT && cpu->reg_pc != BASIC_RETURN) return;
-    static const uint8_t want[] = BASIC_STATEMENT_BYTES;
-    for (unsigned i = 0; i < sizeof want; i++)
-        if (guest_peek((uint16_t)(BASIC_STATEMENT + i)) != want[i]) return;
+    // Everything outside Color BASIC is routine's, which checks its own ROM.
+    if ((cpu->reg_pc ^ BASIC_STATEMENT) < 0x800) {
+        if (cpu->reg_pc != BASIC_STATEMENT && cpu->reg_pc != BASIC_RETURN) return;
+        static const uint8_t want[] = BASIC_STATEMENT_BYTES;
+        for (unsigned i = 0; i < sizeof want; i++)
+            if (guest_peek((uint16_t)(BASIC_STATEMENT + i)) != want[i]) return;
+    }
     struct basic_ctx c;
     c.peek = guest_peek; c.poke = guest_poke;
     c.pc = cpu->reg_pc; c.s = cpu->reg_s; c.x = cpu->reg_x;

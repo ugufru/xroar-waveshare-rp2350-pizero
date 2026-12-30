@@ -197,7 +197,8 @@ fitted is the plan; see [`docs/coco-zero-2-proposal.md`](docs/coco-zero-2-propos
 goes straight there and `CD` says where you are. `CD"BACH.DSK"` goes into a disk the same way, and `CD".."`
 comes out again. Wherever you are is drive 0, so `DIR`, `LOAD` and `RUN` work there. It lasts until
 power-off: F12's choice of drives comes back then. `DIR` lists where you are, `DIR"*.BIN"` picks files, and
-`DIR"/COCO/BIN"` looks somewhere else without going. A folder can be read, not yet saved to. The setting is
+`DIR"/COCO/BIN"` looks somewhere else without going. `LOAD"GAMES/ZAXXON REMIX"`, `LOADM"/COCO/BIN/INV*"` and `RUN"HELLO"` take long names, folders and
+wildcards (the first match), and files of any size. A folder can be read, not yet saved to. The setting is
 `basic_commands` in [`SETTINGS.md`](SETTINGS.md).
 
 **In BASIC:** Caps Lock switches upper and lower case, Home is CLEAR, Esc is BREAK, and Backspace
@@ -248,7 +249,8 @@ Its limits:
   drive, open the folder and pick **USE THIS FOLDER**. Disk BASIC sees its files as a
   floppy: `DIR 1`, `LOAD"GAME:1"`, `LOADM` and `OPEN "I"` work on the files as they are. Only names of
   up to 8 characters plus an extension of up to 3 are shown, subfolders are not, and together the
-  files must fit on one floppy (68 granules, 156K); any left out are named on the serial log.
+  files must fit on one floppy (68 granules, 156K); any left out are named on the serial log. `LOAD`, `RUN`,
+  `MERGE`, `LOADM` and `OPEN"I"` read the card directly and have none of these limits (see below).
   An ASCII BASIC program needs CR line ends to `LOAD`.
 - **DMK disks are new** (PIZERO-320): a `.dmk` mounts like a `.dsk`, as does a DMK that has been
   named `.dsk`, since the header gives it away. Reads and writes work on double-density 256-byte

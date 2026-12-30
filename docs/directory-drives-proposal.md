@@ -141,7 +141,8 @@ stops being the way BASIC reads folders as the commands above arrive.
    (last line back) do not use them and can come at any time.
 2. **PIZERO-365** `CD` and **PIZERO-359** `DIR`: built, with going into a `.DSK`
    (**PIZERO-372**).
-3. **PIZERO-364** names, with **PIZERO-350** `LOAD` and **351** `LOADM`.
+3. **PIZERO-364** names, with **PIZERO-350** `LOAD` and **351** `LOADM`: built,
+   with `OPEN "I"`.
 4. **PIZERO-372** going into a `.DSK`, and **PIZERO-369** `RUN` anything.
 5. **PIZERO-352** `SAVE` and **353** `SAVEM`.
 6. **PIZERO-356** `KILL`, **357** `RENAME`, **358** `COPY`, **366** `MKDIR` and `RMDIR`.

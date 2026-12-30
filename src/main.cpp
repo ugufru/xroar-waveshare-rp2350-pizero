@@ -122,6 +122,7 @@ extern "C" {
 #include "coco_boot.h"
 #include "dir_command.h"       // PIZERO-359
 #include "text_command.h"      // PIZERO-365
+#include "decb_steps.h"        // PIZERO-350
 #include "drive_browse.h"
 #include "dsk_catalog.h"   // PIZERO-81a
 #include "disk_overlay.h"  // PIZERO-81/114: F12 disk drives overlay
@@ -1700,8 +1701,12 @@ static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { 
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
+static struct decbs g_decbs;                      // PIZERO-350: files open in folders
+static bool basic_routine(struct basic_ctx *c) { g_decbs.card = &coco_boot_files; return decbs_routine(&g_decbs, c); }
+static void basic_reset(void) { decbs_reset(&g_decbs); }
 static const struct basic_commands k_basic_commands = {
-    k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_start, basic_step, basic_cancel };
+    k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_start, basic_step, basic_cancel,
+    DECBS_BLOCKS, basic_routine, basic_reset };
 
 // PIZERO-145: put every setting into effect. Called at boot and again
 // whenever settings.txt is re-read (the on-screen editor, PIZERO-146).
@@ -1952,7 +1957,7 @@ static struct txtc *g_txtc;                       // or CD's
 static int cd_run(struct basic_ctx *c, const char *arg, char *reply, size_t n) {
     unsigned d = c->peek(DECB_DEFDRV) & 3;
     if (arg && arg[0]) {
-        if (decb_files_open(c, d)) return BASIC_E_AO;
+        if (decb_files_open(c, d) || decbs_busy(&g_decbs, c, d)) return BASIC_E_AO;
         return coco_boot_cd(d, arg);
     }
     const char *p = coco_boot_drive_path(d);

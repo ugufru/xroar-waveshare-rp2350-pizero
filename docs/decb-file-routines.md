@@ -3,8 +3,9 @@
 PIZERO-348, 2026-12-29. This is the map PIZERO-349 builds on: how Disk BASIC
 1.1's file commands reach the disk, and the smallest set of addresses where the
 emulator could do the work itself when a drive holds a folder. No ROM is
-changed. **Nothing here is built yet**: the addresses come from the real ROM,
-the trap plan is a design.
+changed. **Built so far: reading** (`src/decb_steps.h`, PIZERO-350, 351 and 364), that is
+the parser, open for input, refill, close and LOF. The rest of the trap plan is
+a design.
 
 **How it was made.** `test_decb_routes` in `test/test_coco3_boot` runs the
 commands on the host CoCo 3, with the real `coco3.rom` and `disk11.rom` and a
@@ -91,6 +92,21 @@ The control block (address from `$C749`, file number in B):
 | 23 | end of file (input) |
 | 24 | bytes left (input) or stored (output) |
 | 25-280 | the buffer |
+
+## The name parser
+
+Step in at `$C952`, the return from the call that works out the typed string:
+X is its first character, B its length, and the default extension is already at
+`$0954`. One byte is on the stack above the return address. Put a stand-in name
+at `$094C` and the drive at `$EB`, and return.
+
+- **KILL, RENAME and COPY enter with a blank default extension**; LOAD, SAVE,
+  LOADM, SAVEM, MERGE and OPEN supply one. That is how to tell them apart here.
+  It matters on a real disk: RENAME writes the name at `$094C` into the
+  directory, so a stand-in must never reach it.
+- **Any error closes the open files before the message shows.**
+- LOAD never checks the type of an ASCII file: a text file is read as a program,
+  and usually ends in `?SN ERROR`. That is the ROM's own behavior.
 
 ## Things to get right
 
