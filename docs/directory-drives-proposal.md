@@ -1,11 +1,11 @@
 # Files first: how storage works on the CoCo Zero
 
 Rewritten 2026-12-29 with the user, replacing the "directory drives" proposal
-of 2026-11-01 (PIZERO-288). It is a design. **Built so far:** the file rules
-(PIZERO-289, `src/decb_files.h`), read-only folder drives through a made-up
-floppy (PIZERO-290, `src/dir_drive.h`), and F12's four drives and card browser
-(PIZERO-293). **Proven on the host only:** commands of our own (PIZERO-362).
-Everything else here is still to build.
+of 2026-11-01 (PIZERO-288). **This is the design and the reasons for it.** What was
+built is described in [`virtual-disks.md`](virtual-disks.md), and how to use it in
+[`commands.md`](commands.md); where they differ from this, they are right.
+**Still to build** (2026-12-30): record files (PIZERO-355), `MOUNT` (367), starting in
+`/coco` (373), Tab (370), `FREE` (360), and trying the sector commands on a folder (361).
 
 ## The idea
 
@@ -104,7 +104,7 @@ Two kinds of step-in, both with the ROMs as they are:
 **Speed was the question that decided everything, and it is settled** (PIZERO-349,
 2026-12-30). The CPU core checks only where a jump, call or return lands, which costs
 about 0.1 ms of a 16.7 ms frame on the board. The first way runs there, with one
-command (RESTART). The second is still proven only on the host.
+command (RESTART). Both ways run on the board.
 
 **Memory** is the other limit. A CoCo 3 leaves about 25 KB of heap (2026-12-30), and each open
 file needs a buffer from it, so how many can be open at once has to be measured.
@@ -119,7 +119,7 @@ file needs a buffer from it, so how many can be open at once has to be measured.
 | Software that reads sectors, copy protection, `DOS` boot disks, NitrOS-9 | A `.DSK` in a drive, with the original ROM and controller, as today |
 | `DSKI$` or a sector reader aimed at a folder | The made-up floppy, read-only, as built |
 | Programs that ask `FREE` if there is room | An answer that means yes (PIZERO-360) |
-| Anything that still objects | A setting, to be added with the traps, that turns them off in that game's own file: plain Disk BASIC |
+| Anything that still objects | `basic_commands = off` in that game's own file: plain Disk BASIC |
 
 **Not solved:** a program that writes sectors itself cannot save into a folder. It
 needs a `.DSK`. We will not guess files from sector writes (that was PIZERO-292).
@@ -132,8 +132,8 @@ altogether, because Disk BASIC reads the whole FAT before it looks for a file: 1
 49 programs in the user's `/coco/bin`. Files are taken in the card's order, and one
 that does not fit is skipped. File types come from the contents. Data is read from
 the card when asked for, never copied. The view is rebuilt when Disk BASIC re-reads
-the FAT, which it does only with no file open on that drive. It stays read-only. It
-stops being the way BASIC reads folders as the commands above arrive.
+the FAT, which it does only with no file open on that drive. It stays read-only. BASIC's
+own file commands no longer go through it.
 
 ## Order of work
 
@@ -143,10 +143,10 @@ stops being the way BASIC reads folders as the commands above arrive.
    (**PIZERO-372**).
 3. **PIZERO-364** names, with **PIZERO-350** `LOAD` and **351** `LOADM`: built,
    with `OPEN "I"`.
-4. **PIZERO-372** going into a `.DSK`, and **PIZERO-369** `RUN` anything.
+4. **PIZERO-372** going into a `.DSK`, and **PIZERO-369** `RUN` anything: built.
 5. **PIZERO-352** `SAVE` and **353** `SAVEM`: built, with `OPEN "O"`.
-6. **PIZERO-356** `KILL`, **357** `RENAME`, **358** `COPY`, **366** `MKDIR` and `RMDIR`.
-7. **PIZERO-354** and **355**, files a program keeps open.
+6. **PIZERO-356** `KILL`, **357** `RENAME`, **358** `COPY`, **366** `MKDIR` and `RMDIR`: built.
+7. **PIZERO-354**, sequential files, built except append; **355**, record files.
 8. **PIZERO-373** start in a folder, **367** `MOUNT`, **361** and **360** the leftovers.
 
 The card first. A USB drive (PIZERO-78) can use the same design later. OS-9 and the

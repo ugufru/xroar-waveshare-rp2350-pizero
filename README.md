@@ -193,31 +193,22 @@ fitted is the plan; see [`docs/coco-zero-2-proposal.md`](docs/coco-zero-2-propos
 | Change the artifact colors (on, swapped, off), saved for the running game (CoCo 2) | **F8** | |
 | Volume up and down (0 to 15, saved), mute | the keyboard's **Volume Up**, **Volume Down** and **Mute** keys | |
 
-**Moving around the card from BASIC:** `CD"GAMES"` goes into a folder, `CD".."` goes up, `CD"/COCO/DSK"`
-goes straight there and `CD` says where you are. `CD"BACH.DSK"` goes into a disk the same way, and `CD".."`
-comes out again. Wherever you are is drive 0, so `DIR`, `LOAD` and `RUN` work there. It lasts until
-power-off: F12's choice of drives comes back then. `DIR` lists where you are, `DIR"*.BIN"` picks files, and
-`DIR"/COCO/BIN"` looks somewhere else without going. `LOAD"GAMES/ZAXXON REMIX"`, `LOADM"/COCO/BIN/INV*"` and `RUN"HELLO"` take long names, folders and
-wildcards (the first match), and files of any size. `SAVE`, `SAVEM` and `OPEN"O"` make
-ordinary files on the card, by the same names. Saving over a file moves the old one to `/coco/trash`. **W** in
-**F12** locks a folder. `KILL"OLD.BAS"` moves a file to
-`/coco/trash`, and `KILL"*.BAK"` shows how many match and asks first (in a program it does not ask). Killing a
-file that is in the trash deletes it for good, so `KILL"/COCO/TRASH/*"` empties it.
-`RENAME"A.BAS" TO "B.BAS"` renames, and `RENAME"A.BAS" TO "GAMES"` moves the file into that folder; it renames
-and moves folders too. `COPY` takes a new name, a folder or a drive number after `TO`, and either side can be a
-folder or the inside of a `.DSK`: `COPY"*:1" TO 0` copies everything on the disk in drive 1 to where you are,
-after asking. Neither writes over a file that is already there (`?AE ERROR`).
-`MKDIR"GAMES"` makes a folder and `RMDIR"GAMES"` removes one, but only an empty one; otherwise it says what is in
-it, including files `DIR` does not show, such as a Mac's `.DS_Store`.
-`RUN"ZAXXON"` runs it whatever it is: `ZAXXON.BAS` if there is one, or else `ZAXXON.BIN` (as `LOADM` and `EXEC`),
-or else `ZAXXON.DSK`, by going into the disk and running its first program. `RUNM"ZAXXON"` goes straight to the
-`.BIN`.
-`EDIT"NOTES"` opens `NOTES.TXT` in the text editor, new if there is none; **Ctrl-S** saves and **ESC** goes
-back to BASIC. The limit is 4K. It works inside a `.DSK` too, unless the disk is
-read-only or a program has a file open on it; then you can only look. In `/coco/log`, a bigger file shows its
-last 4K, to look at. `EDIT 10` still
-edits line 10. The setting is
-`basic_commands` in [`SETTINGS.md`](SETTINGS.md).
+**Files, from BASIC.** You are always somewhere on the card, in a folder or inside a disk, and every file
+command works there, with long names in folders:
+
+| | |
+|---|---|
+| `CD"GAMES"` `CD"BACH.DSK"` `CD".."` `CD` | Go into a folder or a disk, come out, say where you are |
+| `DIR` | What is there |
+| `RUN"ZAXXON"` | Run it, whether it is BASIC, machine code or a disk |
+| `LOAD` `LOADM` `SAVE` `SAVEM` `MERGE` `OPEN` | As in Disk BASIC, on ordinary files of any size |
+| `COPY` `RENAME` `KILL` | In and out of disks too. A file killed in a folder goes to `/coco/trash` |
+| `MKDIR` `RMDIR` | Make a folder, remove an empty one |
+| `EDIT"NOTES"` | Write a text file in the editor |
+| `RESTART` | Reboot |
+
+All of it, with examples: [`docs/commands.md`](docs/commands.md). The ROMs are the original ones,
+unchanged; how that works, and what it means for old software: [`docs/virtual-disks.md`](docs/virtual-disks.md).
 
 **In BASIC:** Caps Lock switches upper and lower case, Home is CLEAR, Esc is BREAK, and Backspace
 deletes. The CoCo's keyboard has no way to type `{ } | ~` or a backtick, so those keys do
@@ -263,14 +254,10 @@ Its limits:
 - **Disk writes are new** (PIZERO-66): `SAVE`, `SAVEM`, `KILL` and the rest write straight into the
   `.DSK` on the card. Press **W** on a drive in **F12** to lock it read-only. A `.DSK` whose file is
   read-only on the card is always locked.
-- **A folder can be a disk** (PIZERO-290, new): in **F12**, press **ENTER** on a
-  drive, open the folder and pick **USE THIS FOLDER**. Disk BASIC sees its files as a
-  floppy: `DIR 1`, `LOAD"GAME:1"`, `LOADM` and `OPEN "I"` work on the files as they are. Only names of
-  up to 8 characters plus an extension of up to 3 are shown, subfolders are not, and together the
-  files must fit on one floppy (68 granules, 156K); any left out are named on the serial log. `LOAD`, `RUN`,
-  `MERGE`, `LOADM`, `SAVE`, `SAVEM` and `OPEN` for input or output use the card directly and have none of
-  these limits (see below). A program that writes sectors itself, and `OPEN"D"`, still cannot write to a folder.
-  An ASCII BASIC program needs CR line ends to `LOAD`.
+- **A folder in a drive** (**ENTER** on the drive in **F12**, open the folder, **USE THIS FOLDER**) works for
+  everything in the table above. `OPEN"D"` record files, and programs that write sectors themselves, still
+  need a `.DSK` ([`docs/virtual-disks.md`](docs/virtual-disks.md)). A BASIC program saved as text needs CR
+  line ends to `LOAD` (PIZERO-377).
 - **DMK disks are new** (PIZERO-320): a `.dmk` mounts like a `.dsk`, as does a DMK that has been
   named `.dsk`, since the header gives it away. Reads and writes work on double-density 256-byte
   sectors, side 0, which is what Disk BASIC uses. A DMK whose header says read-only is locked.

@@ -3,12 +3,15 @@
 How to take over one of BASIC's commands, or add one, from the emulator, without
 changing a ROM. A working reference: add what you learn, and say how you know.
 
-**Status, 2026-12-29:** proven on the host, on a CoCo 3 with the real
-`coco3.rom` and `disk11.rom`: `test_basic_commands` in `test/test_coco3_boot`
-(PIZERO-362). The product build has
-the mechanism and RESTART (`basic_commands` in settings.txt turns them off), run on
-the board as both machines. Marks below: **[T]** a test
-checks it, **[R]** read in the ROM, **[?]** not tried.
+**Status, 2026-12-30:** in the product build and run on the board as both
+machines: RESTART, DIR, CD, EDIT, KILL, RENAME, COPY, MKDIR, RMDIR and RUN
+(`basic_commands` in settings.txt turns them off). MOUNT is not built (PIZERO-367).
+What the commands do is in [`commands.md`](commands.md); the whole picture,
+with what is and is not intercepted, is in [`virtual-disks.md`](virtual-disks.md).
+Host tests with the real `coco3.rom` and `disk11.rom`: `test_basic_commands`,
+`test_dir_command`, `test_cd_command` and `test_folder_files` in
+`test/test_coco3_boot`. Marks below: **[T]** a test checks it, **[R]** read in
+the ROM or our code, **[?]** not tried.
 
 ## The method
 
@@ -73,11 +76,11 @@ and printer output go wrong **[R]**.
   every variable starting with CD.
 - **Other machines.** A program using our words gives `?SN ERROR` on a real CoCo
   **[T]**.
-- **Only with BASIC there.** A game may have its own code at `$ADC6`. Check the
-  ROM's bytes (`27 78 4D` at `$ADC6`) and, on the CoCo 3, that BASIC is mapped
-  in **[?]**.
+- **Only with BASIC there.** A game may have its own code at `$ADC6`. `guest_landed`
+  checks for the ROM's bytes (`27 78 4D`) as the 6809 would read them, so with
+  something else mapped in nothing happens **[R]**.
 - **Time.** The CoCo stands still while C code runs; the audio ring holds about
-  90 ms. Split long work into steps **[?]**.
+  90 ms. Split long work into steps, as DIR, KILL and COPY do **[T]**.
 - **Functions are not statements.** `X=FREE(0)` does not pass `$ADC6` with FREE
   at the front. Functions go through `$B2C9` instead **[R]**, not tried **[?]**.
 - **Lower case** letters are not matched **[?]**.

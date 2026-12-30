@@ -267,21 +267,20 @@ No ROM is written or changed: the emulator steps in at BASIC's and Disk BASIC's 
 addresses. The design is [`directory-drives-proposal.md`](directory-drives-proposal.md);
 the methods are [`basic-commands.md`](basic-commands.md) and
 [`decb-file-routines.md`](decb-file-routines.md); what other systems did is
-[`disk-systems.md`](disk-systems.md).
+[`disk-systems.md`](disk-systems.md). What is built:
+[`commands.md`](commands.md) to use, [`virtual-disks.md`](virtual-disks.md) for how.
 
-Done: writable `.DSK` drives (`PIZERO-66`), file rules (`289`), read-only folder
-drives (`290`), F12's drives and card browser (`293`), stepping in at ROM addresses on
-the board (`349`: about 0.1 ms a frame) and the first command on it, RESTART (`374`).
+Done: writable `.DSK` drives (`PIZERO-66`), file rules (`289`), the made-up floppy
+(`290`), F12's drives and card browser (`293`), stepping in at ROM addresses (`349`:
+about 0.1 ms a frame), RESTART (`374`), CD (`365`, `372`), DIR (`359`), names, LOAD and
+LOADM (`364`, `350`, `351`), SAVE and SAVEM (`352`, `353`), KILL, RENAME and COPY
+(`356` to `358`), MKDIR and RMDIR (`366`), RUN anything (`369`) and EDIT (`378` to `380`).
 
-In order:
+Next, in order:
 
-1. `365` CD and `359` DIR.
-2. `364` names, with `350` LOAD and `351` LOADM.
-3. `372` going into a `.DSK`, and `369` RUN anything.
-4. `352` SAVE and `353` SAVEM.
-5. `356` KILL, `357` RENAME, `358` COPY, `366` MKDIR and RMDIR.
-6. `354` sequential and `355` record files.
-7. `373` start in a folder, `367` MOUNT, `361` and `360` the leftovers.
+1. `354` the rest of sequential files (append, how many at once), and `355` record files.
+2. `373` start in a folder, `367` MOUNT, `361` and `360` the leftovers.
+3. Polish: `377` Mac and PC line ends, `381` COPY, `376` DIR, `383` the folder lock.
 
 Separate from the commands: `370` Tab completes file names, `371` brings back the last
 line, `347` (folder drives on a CoCo 2, and a stack-depth question).
@@ -347,8 +346,7 @@ deferred.
   kept for the machine from the first boot: the CoCo 3's second 64 KB, or a CoCo 2's VDG buffer and
   up to 40 KB of a `PIZERO-142` banked cart, so switching machine never needs the heap whole.
 - **Storage**: `PIZERO-70` → `71` → `72` → `73` → `74`; `PIZERO-79` needs 73
-  for the default cart. Directory drives: `PIZERO-289` → `290` → `292`, with
-  `291` → `292`; `290` → `293`; `289` → `297`; `294` → `295`; `299` → `303`;
+  for the default cart. Folders: `PIZERO-289` → `290` → `293`; `349` → the BASIC commands; `289` → `297`; `294` → `295`; `299` → `303`;
   `304` before `297`'s reports; `296` uses `205` for `.md`. `PIZERO-62`'s GIME timer occupies `$FF90-$FF95`, so
   `PIZERO-72`'s hypercall registers must go elsewhere.
 - **Joystick**: the injection API from `PIZERO-13` is the shared root;

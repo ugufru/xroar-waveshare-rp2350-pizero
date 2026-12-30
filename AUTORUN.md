@@ -33,6 +33,10 @@ list are remembered after power-off (the board keeps them in
 `1 ro = ...` for a locked drive). On a new card, drive 0 gets the first disk in
 `/coco/dsk/`, alphabetically.
 
+If drive 0 holds a folder, the first program in it that would fit on a floppy
+is started, in the card's own order, which is rarely what you want. Use
+`autorun.txt` to say which, or `autorun = off` (PIZERO-373).
+
 `drives.txt` is a text file you can also edit, with **F11** (FILES) on the
 board or on a computer. It is read at power-on, so an edit takes effect at the
 next boot; saving it changes nothing straight away. Mounting, ejecting or

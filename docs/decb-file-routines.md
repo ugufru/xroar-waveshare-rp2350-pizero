@@ -3,10 +3,12 @@
 PIZERO-348, 2026-12-29. This is the map PIZERO-349 builds on: how Disk BASIC
 1.1's file commands reach the disk, and the smallest set of addresses where the
 emulator could do the work itself when a drive holds a folder. No ROM is
-changed. **Built so far: reading and sequential writing** (`src/decb_steps.h`, PIZERO-350
-to 354 and 364), that is the parser, open for input and output, refill, flush,
-close and LOF. The rest of the trap plan is
-a design.
+changed. **Built and run on the board** (`src/decb_steps.h`, PIZERO-350 to 354 and
+364): the name parser, open for input and output, refill, flush, close and LOF.
+**Not needed after all:** the DIR, KILL, RENAME and COPY rows below. Those are
+taken as whole commands instead ([`basic-commands.md`](basic-commands.md)).
+**Not built:** direct files (PIZERO-355) and FREE (PIZERO-360). The whole picture
+is in [`virtual-disks.md`](virtual-disks.md).
 
 **How it was made.** `test_decb_routes` in `test/test_coco3_boot` runs the
 commands on the host CoCo 3, with the real `coco3.rom` and `disk11.rom` and a
@@ -115,8 +117,8 @@ at `$094C` and the drive at `$EB`, and return.
   (`$C807`), a direct record too long for the memory left (`$C4F2`).
 - **The open count.** Open adds one to `$0800 + 74 * drive`, close takes one
   away. If the open trap skips the first, the close trap must skip the second.
-- **A folder is read-only today** (PIZERO-290): its sectors stay so for programs
-  that read or write the disk themselves.
+- **A folder's sectors are read-only** (PIZERO-290), and stay so for programs that
+  read or write the disk themselves.
 - **COPY** counts sectors in 16 bits and sets the last sector's length after its
   last write, so a copied file gets its exact length at close. Its end, after
   `$D4C4`, was traced but not read closely.
