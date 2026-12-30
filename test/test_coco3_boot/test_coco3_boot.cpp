@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../lib/coco_machine/src/basic_words.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -538,7 +539,31 @@ static void route_note(uint16_t at, uint16_t from, const struct c3_regs *r) {
                        at, from, r->a, r->b, r->x, r->u, lmem(0x6F));
 }
 
+// PIZERO-349: the board checks only on jumps, calls and returns. Do they
+// catch every arrival at every address we mean to use?
+// Where the ROM can run on into the address the map first chose, this is the
+// return from the next call it makes: open $C48D, flush $CC6C, close $CB14 and
+// $CBC3, record $C2EA. $C938 is also run into, from $C935: take either.
+static const uint16_t k_arrive[] = { 0xADC6, 0xC935, 0xC492, 0xC627, 0xCC7B, 0xCB04, 0xCBC6, 0xC2F1, 0xCE39, 0xCCA9, 0xC6F5, 0xCE9C };
+#define N_ARRIVE (sizeof k_arrive / sizeof k_arrive[0])
+static unsigned g_ran[N_ARRIVE], g_caught[N_ARRIVE];
+static unsigned long g_insns, g_jumps, g_calls;
+static void arrive_trace(void) {
+    uint16_t pc = c3_pc();
+    uint8_t op = lmem(pc);
+    g_insns++;
+    g_jumps += op == 0x0E || op == 0x6E || op == 0x7E || op == 0x17 || op == 0x39 || op == 0x8D || op == 0x9D || op == 0xAD || op == 0xBD
+               || (op == 0x35 && (lmem((uint16_t)(pc + 1)) & 0x80));
+    for (unsigned i = 0; i < N_ARRIVE; i++) g_ran[i] += pc == k_arrive[i];
+}
+static void arrive_trap(void) {
+    uint16_t pc = c3_pc();
+    g_calls++;
+    for (unsigned i = 0; i < N_ARRIVE; i++) g_caught[i] += pc == k_arrive[i];
+}
+
 static void route_trace(void) {
+    arrive_trace();
     struct c3_regs r;
     c3_regs(&r);
     uint16_t prev = g_ppc;
@@ -614,6 +639,7 @@ static void test_decb_routes(void) {
     c3_set_disk_write(img_write);
     run_fields(240);
     c3_set_trace(route_trace);
+    c3_set_traps(0xFFFFFFFF, arrive_trap);
     route_cmd("X=1", NULL);                               // the prompt's own noise
     type("10 PRINT\"HI\"+\"YA\"\n");
     route_cmd("SAVE\"A\"", NULL);
@@ -638,6 +664,14 @@ static void test_decb_routes(void) {
     route_cmd("RENAME\"U.DAT\"TO\"V.DAT\"", NULL);
     route_cmd("KILL\"V.DAT\"", NULL);
     c3_set_trace(NULL);
+    c3_set_traps(0, NULL);
+    printf("  jumps, calls and returns: %lu of %lu instructions, %.1f%%\n", g_jumps, g_insns, 100.0 * g_jumps / g_insns);
+    for (unsigned i = 0; i < N_ARRIVE; i++) printf("  $%04X run %u times, caught %u%s\n", k_arrive[i], g_ran[i], g_caught[i], g_ran[i] == g_caught[i] ? "" : "  <-- MISSED");
+    TEST_ASSERT_EQUAL_UINT(g_jumps, g_calls);
+    for (unsigned i = 0; i < N_ARRIVE; i++) {
+        TEST_ASSERT_TRUE(g_ran[i] > 0);
+        TEST_ASSERT_EQUAL_UINT(g_ran[i], g_caught[i]);
+    }
     if (g_map) {                                          // what the CoCo 3 patches in its RAM copy
         fprintf(g_map, "\n### command tables, 10 bytes each: BASIC, Extended, Disk, the user's\n");
         for (int i = 0; i < 4; i++) {
@@ -653,7 +687,7 @@ static void test_decb_routes(void) {
 
 // PIZERO-362: commands of our own, and one of BASIC's taken over, with the ROMs
 // unchanged. The reference is docs/basic-commands.md; this is its proof.
-#define BC_STATEMENT 0xADC6   // every statement: A = its first character, $A6 points at it
+#define BC_STATEMENT BASIC_STATEMENT  // every statement: A = its first character, $A6 points at it
 #define BC_RETURN    0xADC5   // an operand byte, never run: where a ROM call of ours returns to
 #define BC_ERROR     0xAC46   // B = error number * 2
 #define BC_STRING    0x8748   // evaluate a string: X = address, B = length
@@ -661,9 +695,8 @@ static void test_decb_routes(void) {
 #define BC_COMMA     0xB26D   // step over a comma, or ?SN ERROR
 #define BC_PUTCHAR   0xA282   // print A
 
-struct bc_word { const char *text; int id; };             // as BASIC stores it: \xCE is DIR
 enum { BC_CD = 1, BC_MKDIR, BC_MOUNT, BC_DIR, BC_RESTART };
-static const struct bc_word k_bc[] = { { "CD", BC_CD }, { "MKDIR", BC_MKDIR }, { "MOUNT", BC_MOUNT }, { "\xCE", BC_DIR }, { "RESTART", BC_RESTART } };
+static const struct basic_word k_bc[] = { { "CD", BC_CD }, { "MKDIR", BC_MKDIR }, { "MOUNT", BC_MOUNT }, { "\xCE", BC_DIR }, { "RESTART", BC_RESTART } };
 static struct { int id, step, num; char arg[64], out[80]; int outpos; } g_bc;
 static bool g_bc_dir;                                      // take DIR over, or leave it to the ROM
 static char g_bc_log[512];
@@ -678,24 +711,8 @@ static void bc_call(struct c3_regs *r, uint16_t rom) {     // JSR rom, returning
 }
 static void bc_rts(struct c3_regs *r) { r->pc = lword(r->s); r->s += 2; }
 
-// The command at the text pointer, and where its arguments start; 0 for none.
-static int bc_match(uint16_t at, uint16_t *args) {
-    for (const struct bc_word &w : k_bc) {
-        uint16_t p = at;
-        const char *t = w.text;
-        while (*t && lmem(p) == (uint8_t)*t) { t++; p++; }
-        if (*t) continue;
-        uint8_t c = lmem(p);
-        bool space = c == ' ';
-        while (lmem(p) == ' ') p++;
-        c = lmem(p);
-        bool token = (uint8_t)w.text[strlen(w.text) - 1] >= 0x80;
-        if (!token && c && c != ':' && c != '"' && !space) continue;     // CDX=5, CD=5, CD$, CD(1)
-        if (!token && (c == '=' || c == '(')) continue;                  // CD =5
-        *args = p;
-        return w.id;
-    }
-    return 0;
+static int bc_match(uint16_t at, uint16_t *args) {          // the board's own matcher
+    return basic_word_match(k_bc, sizeof k_bc / sizeof k_bc[0], lmem, at, args);
 }
 
 static void bc_step(struct c3_regs *r) {
@@ -769,7 +786,9 @@ static void test_basic_commands(void) {
     TEST_ASSERT_TRUE(c3_init(g_rom, 1));
     c3_set_disk(dos, img_read);
     run_fields(240);
-    c3_set_trace(bc_trace);
+    static const uint8_t rom_bytes[] = BASIC_STATEMENT_BYTES;
+    for (unsigned i = 0; i < sizeof rom_bytes; i++) TEST_ASSERT_EQUAL_HEX8(rom_bytes[i], lmem((uint16_t)(BC_STATEMENT + i)));
+    c3_set_traps(1u << (BC_STATEMENT >> 11), bc_trace);      // as the board does it
     g_bc_dir = true;
     bc_check("CD\"GAMES\"", "1,0,GAMES;", "<1 GAMES>");
     bc_check("CD", "1,0,;", "<1 >");
@@ -804,7 +823,7 @@ static void test_basic_commands(void) {
     g_bc_dir = false;
     bc_check("DIR", "", "OK");                            // the ROM's DIR, of an empty disk
     TEST_ASSERT_FALSE(screen_has("<4"));
-    c3_set_trace(NULL);
+    c3_set_traps(0, NULL);
     bc_check("CD\"GAMES\"", "", "?SN ERROR");             // as a real CoCo
 }
 

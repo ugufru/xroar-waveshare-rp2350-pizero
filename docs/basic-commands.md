@@ -3,9 +3,9 @@
 How to take over one of BASIC's commands, or add one, from the emulator, without
 changing a ROM. A working reference: add what you learn, and say how you know.
 
-**Status, 2026-12-29:** proven on the host only, on a CoCo 3 with the real
+**Status, 2026-12-29:** proven on the host, on a CoCo 3 with the real
 `coco3.rom` and `disk11.rom`: `test_basic_commands` in `test/test_coco3_boot`
-(PIZERO-362). The firmware has none of it yet. Marks below: **[T]** a test
+(PIZERO-362). The `pizero_traps` build has the mechanism and RESTART, run on the board as both machines; the product build has neither yet. Marks below: **[T]** a test
 checks it, **[R]** read in the ROM, **[?]** not tried.
 
 ## The method
@@ -23,7 +23,7 @@ a program, after a colon, after THEN and ELSE **[T]**. Stop the CPU there and:
 That is all. No command tables, no RAM used, no new tokens.
 
 One address does for both machines: BASIC 1.2 and the CoCo 3 have the same bytes
-from `$A1CB` to `$BFF1` **[R]**. The CoCo 2 has not been run **[?]**.
+from `$A1CB` to `$BFF1` **[R]**. RESTART ran on both on the board.
 
 ## What to match
 
@@ -80,14 +80,35 @@ and printer output go wrong **[R]**.
   at the front. Functions go through `$B2C9` instead **[R]**, not tried **[?]**.
 - **Lower case** letters are not matched **[?]**.
 
-## Cost on the board: open
+## Cost on the board
 
-The host stops before every instruction, which the board cannot afford. `$ADC6`
-is in the BASIC ROM's page, which must stay fast, so the idea in PIZERO-349 for
-Disk BASIC's page (leave it off the fast path) does not suit it. Candidates: one
-compare of PC per instruction, or a check only where the CPU runs a JSR or JMP
-(the three ways in are JSR `$C908` and `$82FF`, BSR `$ADC2` and JMP `$AF3F`
-**[R]**). Measure before choosing.
+The core checks only when a jump, call or return lands (`landed()` in
+`lib/xroar_core/src/mc6809/mc6809.c`, built with `-DCPU_TRAPS`, PIZERO-349): one
+test of a bit for the 2 KB block it landed in, and the handler is called only
+for a marked block. In the host's run of Disk BASIC's file commands, 0.9% of
+instructions were such landings **[T]**.
+
+Measured on the board, 2026-12-30, `cpu=` in the `[run]` line, mean
+microseconds of a 16,667 us frame, looking for one word (RESTART):
+
+| | Product | `pizero_traps` |
+|---|---|---|
+| CoCo 2, at the prompt | 5600 | 5545 |
+| CoCo 2, a BASIC loop of GOSUBs | 5599 | 5662 |
+| CoCo 3, at the prompt | 7067 | 7080 |
+| CoCo 3, the same loop | 7326 | 7420 |
+
+At most 0.1 ms a frame, and that is BASIC at its busiest. More words will add to
+the loop's figure. Heavy machine-code games were not compared **[?]**.
+
+**What it cannot see: code that runs on into an address without a jump.**
+`$ADC6` is only ever jumped to, and all 59 arrivals were caught **[T]**. Six
+of Disk BASIC's file addresses are run into; `decb-file-routines.md` lists them,
+with the address to use instead for five.
+
+On the board, `guest_landed` in `lib/coco_machine/src/coco_machine.cpp` checks
+that the ROM's own bytes are at `$ADC6`, and `basic_word_match`
+(`basic_words.h`) looks for our words. The host test uses the same matcher.
 
 ## Command or routine?
 
@@ -101,4 +122,4 @@ way, and why, is in [`directory-drives-proposal.md`](directory-drives-proposal.m
 
 | Command | Does | State |
 | --- | --- | --- |
-| `RESTART` | Reboots the CoCo at once, with the drives as they are: Ctrl-Esc without the question (PIZERO-374) | The word is recognised **[T]**; the reboot is not built |
+| `RESTART` | Reboots the CoCo at once, with the drives as they are: Ctrl-Esc without the question (PIZERO-374) | The word is recognised **[T]**; it reboots on the board, from the prompt and from a program, in `pizero_traps` |

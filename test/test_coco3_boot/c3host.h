@@ -38,6 +38,9 @@ struct c3_regs { uint16_t pc, s, u, x, y; uint8_t a, b, cc, dp; };
 void c3_regs(struct c3_regs *r);
 void c3_set_regs(const struct c3_regs *r);   // from the trace call: PIZERO-362
 void c3_set_trace(void (*fn)(void));
+// PIZERO-349: the board's way in. fn is called when a jump, call or return
+// lands in a 2 KB block whose bit is set in blocks (bit n: n * $800).
+void c3_set_traps(uint32_t blocks, void (*fn)(void));
 #ifdef __cplusplus
 }
 #endif

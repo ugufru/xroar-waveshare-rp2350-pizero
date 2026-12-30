@@ -54,6 +54,22 @@ If the drive is not a folder, the emulator does nothing and the ROM carries on.
 | `$D3F0`, `$D43F` | COPY: look up the source; check there is room | name at `$094C` | the source's type and size, as pushed by `$D41C`; skip to `$D45F` |
 | `$CE9C` | FREE | drive number, not yet evaluated | optional: what should a folder say? |
 
+**Where to step in (PIZERO-349).** The core sees only jumps, calls and returns,
+and the ROM runs on into five of these without one. Use the return from the
+next call it makes, which every path reaches: `test_decb_routes` checks that
+each arrival is caught.
+
+| Routine | Step in at | Already done by then |
+|---|---|---|
+| Open `$C48D` | `$C492` | A pushed; `$C749` called |
+| Flush `$CC6C` | `$CC7B` | Y and U pushed; the 256th byte stored; 4,X raised by one; `$CBDF` called |
+| Close `$CB14` | `$CB04`, near the start of close, for every type | `$C744` called |
+| Close, direct `$CBC3` | `$CBC6` | `$C755` called |
+| Record `$C2EA` | `$C2F1` | record number 0 already refused; `$C685` called |
+
+`$C938` is run into from `$C935`, so step in at both. RENAME's `$D02F` is run into
+as well, and has no replacement worked out yet. `$C627` is always called.
+
 Errors: load B with the error number and jump to `$AC46`, as the ROM does. Seen
 here: `$34` file not found, `$38` disk full, `$42` file exists, `$2E` past the
 end, `$36` bad record.

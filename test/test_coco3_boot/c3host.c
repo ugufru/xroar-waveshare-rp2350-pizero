@@ -52,6 +52,7 @@ static uint8_t keys[8];                    // PIZERO-214: rows held, per column
 static c3_disk_fn disk_read;
 static c3_disk_write_fn disk_write;        // PIZERO-348
 static void (*trace_fn)(void);
+static void (*traps_fn)(void);
 static struct { uint8_t latch, status, track, sector, data, buf[256]; int pos, len, wr; } fdc;
 static uint8_t gime_regs[32];              // $FF90-$FF9F, $FFB0-$FFBF as last written
 
@@ -301,6 +302,12 @@ void c3_set_trace(void (*fn)(void)) {
     trace_fn = fn;
     if (fn) cpu->debug_cpu.instruction_hook = DELEGATE_AS0(void, trace_call, NULL);
     else cpu->debug_cpu.instruction_hook.func = NULL;
+}
+static void trap_call(struct MC6809 *c) { (void)c; traps_fn(); }
+void c3_set_traps(uint32_t blocks, void (*fn)(void)) {
+    traps_fn = fn;
+    cpu->trap_fn = trap_call;
+    cpu->trap_blocks = fn ? blocks : 0;
 }
 void c3_set_regs(const struct c3_regs *r) {
     cpu->reg_pc = r->pc; cpu->reg_s = r->s; cpu->reg_u = r->u; cpu->reg_x = r->x; cpu->reg_y = r->y;

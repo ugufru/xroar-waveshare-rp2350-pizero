@@ -108,6 +108,15 @@ struct MC6809 {
 	// PIZERO-326 (port): a line or nmi_armed may have changed since the
 	// latches were last sampled. Every bus cycle samples them only then.
 	_Bool lines_dirty;
+#ifdef CPU_TRAPS
+	// PIZERO-349 (port): step in at ROM addresses. Bit n of trap_blocks
+	// covers the 2 KB block at n * $800; a jump, call or return that lands in
+	// a marked block calls trap_fn, with REG_PC already there, before the
+	// instruction runs. trap_fn may change any register, PC included. Code
+	// that runs on into an address without a jump does not trap.
+	uint32_t trap_blocks;
+	void (*trap_fn)(struct MC6809 *cpu);
+#endif
 };
 #define MC6809_LINES_DIRTY 1
 

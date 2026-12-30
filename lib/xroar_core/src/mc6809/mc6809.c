@@ -124,6 +124,19 @@ static uint8_t op_xclr(struct MC6809 *cpu, uint8_t in);
 #include "mc6809_common.c"
 #include "mc680x/mc680x_ops.c"
 
+// PIZERO-349: a jump, call or return has just written PC. A function, not
+// inline: a branch out of the opcode switch makes GCC double the size of the
+// switch's table (2 KB of RAM).
+#ifdef CPU_TRAPS
+static void __attribute__((noinline)) HOT_FUNC(landed)(struct MC6809 *cpu) {
+	if (UNLIKELY(cpu->trap_blocks & (UINT32_C(1) << (cpu->reg_pc >> 11))))
+		cpu->trap_fn(cpu);
+}
+#define LANDED(cpu) landed(cpu)
+#else
+#define LANDED(cpu) do { } while (0)
+#endif
+
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 // MC6809 part creation
@@ -479,6 +492,7 @@ static void HOT_FUNC(mc6809_run)(struct MC6809 *cpu) {
 				default: ea = 0; break;
 				}
 				REG_PC = ea;
+				LANDED(cpu);
 			} break;
 
 			// 0x10 Page 2
@@ -565,6 +579,7 @@ static void HOT_FUNC(mc6809_run)(struct MC6809 *cpu) {
 				NVMA_CYCLE;
 				push_s_word(cpu, REG_PC);
 				REG_PC = ea;
+				LANDED(cpu);
 			} break;
 
 			// 0x18 Shift CC with mask inherent (illegal)
@@ -803,6 +818,7 @@ static void HOT_FUNC(mc6809_run)(struct MC6809 *cpu) {
 					if (postbyte & 0x80) { REG_PC = pull_s_word(cpu); }
 					peek_byte(cpu, REG_S);
 					MC6809_ARM_NMI(cpu);
+					if (postbyte & 0x80) LANDED(cpu);
 				}
 				break;
 
@@ -869,6 +885,7 @@ static void HOT_FUNC(mc6809_run)(struct MC6809 *cpu) {
 				peek_byte(cpu, REG_PC);
 				REG_PC = pull_s_word(cpu);
 				NVMA_CYCLE;
+				LANDED(cpu);
 				break;
 
 			// 0x3a ABX inherent
@@ -1164,6 +1181,7 @@ static void HOT_FUNC(mc6809_run)(struct MC6809 *cpu) {
 				}
 				push_s_word(cpu, REG_PC);
 				REG_PC = ea;
+				LANDED(cpu);
 			} break;
 
 			// 0x8e, 0x9e, 0xae, 0xbe LDX

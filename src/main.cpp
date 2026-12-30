@@ -23,6 +23,7 @@
 #include "hardware/structs/watchdog.h"
 #include "hardware/structs/powman.h"
 
+#include "basic_words.h"
 extern "C" {
 #include "dvi.h"
 #include "dvi_serialiser.h"
@@ -1930,6 +1931,20 @@ static bool disk_run_command(char *out, size_t out_sz) {
     return false;
 }
 
+// PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
+enum { BW_RESTART = 1 };
+static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART } };
+
+static bool basic_command(int id) {
+    if (id != BW_RESTART) return false;
+    // PIZERO-374: CTRL-ESC's reboot, without the question. loop() does it
+    // before the next frame. If it cannot, BASIC says ?SN ERROR.
+    char why[48] = "";
+    if (overlay_launch_request(CAT_DSK, "", why, sizeof why)) return true;
+    Serial.printf("[restart] %s\r\n", why);
+    return false;
+}
+
 static void perform_launch(void) {
     int kind = g_launch_kind;
     g_launch_kind = -1;
@@ -2893,6 +2908,7 @@ void setup() {
     }
 #endif // AUDIO_WAV_DUMP && !AUDIO_WAV_DUMP_BOOT
     disk_overlay_init(present_card, overlay_launch_request);   // PIZERO-81: F12 overlay
+    coco_machine_set_commands(k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_command);
     disk_overlay_set_info(info_lines);                         // PIZERO-156: F1 INFO
     text_editor_init(present_card, on_file_saved);             // PIZERO-146
     g_kt.coco3 = coco_machine_is_coco3();       // PIZERO-215: CTRL, ALT, F1, F2
