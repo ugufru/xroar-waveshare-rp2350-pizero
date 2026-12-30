@@ -25,7 +25,7 @@ static void test_defaults_match_todays_behaviour(void) {
     TEST_ASSERT_EQUAL_UINT8(ART_ON, s.artifact);
     TEST_ASSERT_TRUE(s.gime_palette);
     TEST_ASSERT_TRUE(s.gime_timer);
-    TEST_ASSERT_TRUE(s.autorun);
+    TEST_ASSERT_FALSE(s.autorun);                   // PIZERO-384: off by default
     TEST_ASSERT_TRUE(s.reset_to_basic);
     TEST_ASSERT_TRUE(s.serial_keyboard);
     TEST_ASSERT_FALSE(s.joystick_swap);             // PIZERO-160: off by default
@@ -54,6 +54,7 @@ static void test_every_setting(void) {
     TEST_ASSERT_EQUAL_INT(SET_OK, line("reset_button = autorun"));   TEST_ASSERT_FALSE(s.reset_to_basic);
     TEST_ASSERT_EQUAL_INT(SET_OK, line("reset_button = BASIC"));     TEST_ASSERT_TRUE(s.reset_to_basic);
     TEST_ASSERT_EQUAL_INT(SET_BAD_VALUE, line("reset_button = on"));
+    TEST_ASSERT_EQUAL_INT(SET_OK, line("autorun = on"));             TEST_ASSERT_TRUE(s.autorun);
     TEST_ASSERT_EQUAL_INT(SET_OK, line("autorun = off"));            TEST_ASSERT_FALSE(s.autorun);
     TEST_ASSERT_EQUAL_INT(SET_BAD_VALUE, line("autorun = maybe"));
     TEST_ASSERT_EQUAL_INT(SET_UNKNOWN, line("run_skips_autorun = off"));   // PIZERO-182: the old name is gone

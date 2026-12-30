@@ -23,7 +23,7 @@
 //   artifact_colors   = on | off | swapped    PMODE 4 color, or plain mono
 //   gime_palette      = on | off              CoCo 3-style palette at $FFB0
 //   gime_timer        = on | off              CoCo 3-style timer at $FF90
-//   autorun           = on | off              run autorun.txt at power-on
+//   autorun           = on | off              run autorun.txt or drive 0's first program at boot (off default)
 //   reset_button      = basic | autorun       RUN (reset) skips autorun, or not
 //   serial_keyboard   = on | off              type into the CoCo over USB serial
 //   soak_log          = on | off              PIZERO-201: telemetry to /coco/log every minute
@@ -165,7 +165,7 @@ static inline void settings_defaults(struct coco_settings *s) {
     s->artifact = ART_ON;
     s->gime_palette = true;
     s->gime_timer = true;
-    s->autorun = true;
+    s->autorun = false;               // PIZERO-384: a boot stops at BASIC unless asked
     s->reset_to_basic = true;
     s->serial_keyboard = true;
     s->soak_log = false;              // a diagnostic, so off

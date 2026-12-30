@@ -1,15 +1,21 @@
 # Autorun
 
-Autorun starts a program by itself when the CoCo Zero boots.
+Autorun starts a program by itself when the CoCo Zero boots. **It is off unless
+you turn it on:** put `autorun = on` in `/coco/settings.txt` (**F11** edits it on
+the board). Until then every boot stops at the BASIC prompt, with your drives as
+you left them, and `autorun.txt` is not read.
+
+To start something yourself, type `RUN"NAME"`, or pick it from the **F9** or
+**F10** list. Neither needs autorun.
 
 ## What it does
 
-When BASIC comes up, autorun types the run command for the first program
+With `autorun = on`, when BASIC comes up autorun types the run command for the first program
 (`.BIN` or `.BAS`) on the disk in drive 0. If `/coco/autorun.txt` has typed
 lines, it types those instead.
 
-It happens on every boot: switching on, pressing the reset button (marked
-RUN), and pressing ENTER on a disk in the F12 list.
+It happens at power-on, and when you reboot with **Ctrl-Esc** or `RESTART`. The
+reset button (marked RUN) skips it unless `reset_button = autorun`.
 
 It works on every machine. If the game autorun starts has its own settings
 file saying `machine = coco3` (see SETTINGS.md), the board first restarts as a
@@ -19,11 +25,11 @@ CoCo 3, then autoruns as usual.
 
 - **Tap Space or BREAK (Esc)** while the machine starts, before the typing
   begins. You get the BASIC prompt instead.
-- **`autorun = off`** in `settings.txt` turns it off. `autorun.txt` is not
-  read, and every boot stops at the BASIC prompt.
+- **`autorun = off`** in `settings.txt`, or no `autorun` line at all, turns it
+  off.
 - **`reset_button = basic`** (the default) makes the reset button skip
   autorun. That is the way out when a program hangs. `reset_button = autorun`
-  makes the reset button autorun, even with `autorun = off`.
+  makes the reset button autorun too. It does nothing while autorun is off.
 
 ## Which disk is in drive 0
 
@@ -35,7 +41,7 @@ list are remembered after power-off (the board keeps them in
 
 If drive 0 holds a folder, the first program in it that would fit on a floppy
 is started, in the card's own order, which is rarely what you want. Use
-`autorun.txt` to say which, or `autorun = off` (PIZERO-373).
+`autorun.txt` to say which, or leave autorun off.
 
 `drives.txt` is a text file you can also edit, with **F11** (FILES) on the
 board or on a computer. It is read at power-on, so an edit takes effect at the
@@ -45,7 +51,7 @@ your last change in F12, or redo them.
 
 ## autorun.txt
 
-Optional. Edit it on the CoCo Zero with **F11** (FILES), or on a computer.
+Optional, and only read with `autorun = on`. Edit it on the CoCo Zero with **F11** (FILES), or on a computer.
 Three kinds of lines:
 
 | Line | Meaning |
@@ -88,7 +94,7 @@ without it. Names are not case-sensitive.
   dsk/           disk images (.dsk)
   bin/           programs (.bin)
   cart/          cartridges (.ccc)
-  autorun.txt    optional
+  autorun.txt    optional, needs autorun = on in settings.txt
   settings.txt   optional, see SETTINGS.md (machine = cocozero | coco2 | coco3)
   log/           written by the board (soak logs, a pending machine switch)
 ```

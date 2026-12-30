@@ -124,11 +124,11 @@ which it needs, and launching it switches the board to that machine by itself. T
    The CoCo 2's `OK` prompt appears after a few seconds. If the card or a ROM is missing, the
    screen tells you what to copy, and where.
 4. **Play a game.** For a program press **F9**, for a cartridge **F10**, highlight it and press
-   **ENTER**. For a disk press **F12**, press **ENTER** on drive 0, pick the disk, then reboot with
-   **Ctrl-Esc**: its first program starts. On a gamepad, **Home**
-   opens the screens, **A** picks and **Start** reboots.
+   **ENTER**. For a disk press **F12**, press **ENTER** on drive 0, pick the disk, then press
+   **ESC** to go back to BASIC. `DIR` lists the disk, and `RUN"NAME"` starts a program on it.
+   On a gamepad, **Home** opens the screens and **A** picks.
 
-To start a game automatically when the board boots, see [`AUTORUN.md`](AUTORUN.md). Every setting is
+The board stops at the BASIC prompt when it boots. To start a game automatically instead, see [`AUTORUN.md`](AUTORUN.md). Every setting is
 explained in [`SETTINGS.md`](SETTINGS.md).
 
 ## Choosing the machine
@@ -188,7 +188,7 @@ fitted is the plan; see [`docs/coco-zero-2-proposal.md`](docs/coco-zero-2-propos
 | Lock the highlighted drive read-only (and unlock it) | **W** | |
 | In the card browser: make a new blank, formatted disk in this folder (type its name, then Enter) | **N** | |
 | In the card browser: rename the highlighted disk | **R** | |
-| Reboot the CoCo into Disk BASIC with the drives as they are; with `autorun = on`, drive 0's first program starts. With no screen open it asks first: **Ctrl-Esc** again reboots, **ESC** goes back. Typing `RESTART` in BASIC does it without asking | **Ctrl-Esc** | **Start**, with a screen open |
+| Reboot the CoCo into Disk BASIC with the drives as they are; with `autorun = on` (it is off by default), drive 0's first program starts. With no screen open it asks first: **Ctrl-Esc** again reboots, **ESC** goes back. Typing `RESTART` in BASIC does it without asking | **Ctrl-Esc** | **Start**, with a screen open |
 | Save a screenshot | **Print Screen** | **M** (GameSir pads) |
 | Change the artifact colors (on, swapped, off), saved for the running game (CoCo 2) | **F8** | |
 | Volume up and down (0 to 15, saved), mute | the keyboard's **Volume Up**, **Volume Down** and **Mute** keys | |

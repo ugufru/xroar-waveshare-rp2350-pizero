@@ -10,6 +10,8 @@
 #define AUTORUN_TEMPLATE \
     "# AUTORUN.TXT: WHAT RUNS AT\n" \
     "# BOOT. SEE AUTORUN.MD.\n" \
+    "# NEEDS autorun = on IN\n" \
+    "# SETTINGS.TXT.\n" \
     "# LINES STARTING WITH @ SET UP\n" \
     "# THE MACHINE; OTHER LINES ARE\n" \
     "# TYPED AT THE BASIC PROMPT.\n" \

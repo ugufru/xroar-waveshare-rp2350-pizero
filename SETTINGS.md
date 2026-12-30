@@ -84,7 +84,7 @@ symphony12_stereo = on
 volume            = 10
 audio_lowpass     = 8000
 artifact_colors   = on
-autorun           = on
+autorun           = off
 reset_button      = basic
 serial_keyboard   = on
 joystick_swap     = off
@@ -140,8 +140,8 @@ and `joystick_quiet` route them, are in [`docs/sound.md`](docs/sound.md).
 | `artifact_colors` | `on` / `off` / `swapped` | `on` | **CoCo 2.** Color in PMODE 4 graphics, from the NTSC artifact effect. `off` shows plain black and white; `swapped` exchanges the blue and orange, for games drawn with the other phase. **F8** steps through on, swapped and off while a program runs, and saves the choice in that game's own settings file (or in `settings.txt` when nothing was launched). |
 | `gime_palette` | `on` / `off` | machine | **CoCo 2.** The CoCo 3-style palette registers at `$FFB0`-`$FFBF`. `off` removes them and restores the default palette. Only in the default 60 Hz build (`pizero_stream_60`); the `pizero_stream` fallback has no palette registers, so the setting does nothing there. |
 | `gime_timer` | `on` / `off` | machine | **CoCo 2.** The CoCo 3-style timer and interrupts at `$FF90`-`$FF95`. `off` removes them and stops the timer. Like `gime_palette`, only in the default 60 Hz build. |
-| `autorun` | `on` / `off` | `on` | Run drive 0's first program (or `autorun.txt`) when the machine boots. Tap Space to skip it once. `off` always stops at the BASIC prompt. See AUTORUN.md. |
-| `reset_button` | `basic` / `autorun` | `basic` | What the reset button (marked RUN on the board) does. `basic` restarts to the BASIC prompt, skipping autorun. `autorun` restarts and autoruns, even with `autorun = off`. |
+| `autorun` | `on` / `off` | `off` | `off` always stops at the BASIC prompt, and `autorun.txt` is not read. `on` runs drive 0's first program (or `autorun.txt`) when the machine boots; tap Space to skip it once. See AUTORUN.md. |
+| `reset_button` | `basic` / `autorun` | `basic` | What the reset button (marked RUN on the board) does when `autorun = on`. `basic` restarts to the BASIC prompt, skipping autorun. `autorun` restarts and autoruns. With `autorun = off` both stop at the BASIC prompt. |
 | `serial_keyboard` | `on` / `off` | `on` | Whether characters a computer sends over the serial link (the USB-C power port) are typed into the CoCo. |
 | `joystick_swap` | `on` / `off` | `off` | Which USB-C gamepad stick is which CoCo joystick. `off`: the pad's left stick (and D-pad) is the right joystick, `JOYSTK(0)` and `JOYSTK(1)`, the one most games read, and the right stick is the left joystick. `on` swaps them, fire buttons included: the right stick steers `JOYSTK(0)`/`(1)` and the left-hand buttons (L1, square) fire it. Handy in a game's own settings file. |
 | `font` | `classic` / `6847t1` / `6847t2` | machine: `6847t2` for the CoCo Zero, `classic` otherwise | **CoCo 2.** The text font. `classic` is the original CoCo 1 and 2 chip: lower case shows as inverse capitals, `^` as an up arrow and `_` as a left arrow. `6847t1` is the later CoCo 2B chip: the same, until a program turns on true lower case with `POKE 65314,16`, which also shows `{ \| } ~` (BASIC switches it off again at the prompt and on `PRINT`; see `lowercase`). `6847t2` is ours: the 6847T1 with a real caret for `^` and a real underscore for `_`. Inverse text in programs looks the same in all three. |

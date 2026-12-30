@@ -106,10 +106,13 @@ estimates rather than quotes. Fill in real numbers when ordering.
                        for the CoCo 3
      dsk/           <- empty
      autorun.txt    <- copy from sample-sd/coco/autorun.txt
+     settings.txt   <- one line, autorun = on, so that the demo runs
    firmware.uf2     <- so they can re-flash without a toolchain
    ```
    The sample `autorun.txt` is a self-running graphics demo, which doubles as a
-   display test. It needs BASIC, so it does nothing until ROMs are added.
+   display test. It needs BASIC, so it does nothing until ROMs are added, and
+   autorun is off by default, so it also needs the `settings.txt` above. Leave
+   both files off a card that should start at the BASIC prompt.
 
    The folder names must be exactly these: `roms`, `dsk`, `bin` (programs) and
    `cart` (cartridges). A folder called `bins`, say, is not looked in, and its
