@@ -279,7 +279,7 @@ LOADM (`364`, `350`, `351`), SAVE and SAVEM (`352`, `353`), KILL, RENAME and COP
 Next, in order:
 
 1. `354` the rest of sequential files (append, how many at once), and `355` record files.
-2. `373` start in a folder, `367` MOUNT, `361` and `360` the leftovers.
+2. `373` start in a folder, `367` `DRIVE 1,"X.DSK"`, `361` and `360` the leftovers.
 3. Polish: `377` Mac and PC line ends, `381` COPY, `376` DIR.
 
 Separate from the commands: `370` Tab completes file names, `371` brings back the last

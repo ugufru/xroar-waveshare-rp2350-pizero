@@ -290,6 +290,32 @@ can also be read by number, or streamed in 512-byte blocks for video and sound.
 **Image formats:** `.DSK` (plain sectors), JVC and VDK (a header first), and SDF
 (whole tracks, for copy-protected disks).
 
+### SDC-2 and SDC-DOS 2
+
+Atkinson's successor to the CoCo SDC. All of this is **[M]**, from the first SDC-2
+User Guide (November 2026); the ROM was not available when this was written
+(2026-12-30), so nothing here is checked against it.
+
+`DRIVE`, `DIR` and `EXP` work as in the table above. What is new:
+
+| Command | Does |
+| --- | --- |
+| `RUNP "/CARTS/DAGGORATH.CCC"` | Runs a cartridge image from the card, up to 32K. `,OFF` stops it starting again on reset |
+| `RUN @1`, `RUN @0` | Restart with plain Disk BASIC 1.1, or with SDC-DOS |
+| `GET$(0)`, `(1)`, `(2)` | The time (24 or 12 hour) or the date, as `20yy-mm-dd` |
+| `SET$` with 0, 1 or 2 | Sets them. `FIX+`, `FIX-` and `FIX OFF` correct a clock that drifts |
+| `DEF PALETTE = RGB` or `CMP` | The CoCo 3's palette at power-on |
+
+- **A battery-backed clock** (DS1302, CR2032 cell).
+- **Names to 39 characters**, not 8.3.
+- **No flash banks.** Cartridges and other ROMs come from the card, also at
+  power-on by lines in `STARTUP.CFG`: `EB` Extended BASIC, `PK` a cartridge or
+  another DOS, `DD` DragonDOS.
+- `DRIVE 0,"CH*"` with no extension tries the name alone, then any extension.
+- Still a set of drives: the guide shows no BASIC command to make a folder, or to
+  delete or copy a file on the card, and none to load a BASIC program from outside
+  a `.DSK`.
+
 ## The Dragon side
 
 DragonDOS, SuperDOS and DOSPlus share one word list **[ROM]**: `AUTO BACKUP BEEP
@@ -354,8 +380,8 @@ Suggestions, not decisions.
 
 - **`DIR` (PIZERO-359).** MJK-DOS had sorting, a stop at each screenful and totals
   in 1989, and Extended ADOS-3 had dates. Worth adding: `DIR "*.BIN"`.
-- **`MOUNT` (PIZERO-367).** Users of an SDC will type `DRIVE 1,"BACH.DSK"`. We could
-  accept both. `DRIVE` alone should list the four drives, as SDC-DOS and CoCoNet do.
+- **Filling a drive (PIZERO-367)** will use the SDC's spelling, not a new word:
+  `DRIVE 1,"BACH.DSK"`, `DRIVE 1,UNLOAD`, and `DRIVE` alone to list all four.
 - **`CD` (PIZERO-365).** The same goes for `DIR = "GAMES"`, SDC-DOS's way.
 - **`MKDIR`, `RMDIR` (PIZERO-366).** Only DOSPlus has these, so no CoCo habit to
   match.
@@ -367,7 +393,7 @@ Suggestions, not decisions.
   running here.** Its hardware interface is a separate, larger job: software that
   needs it, such as NitrOS-9 images made for the SDC, does not run on ours.
 - **DriveWire (PIZERO-76)** needs only the read, write and time requests to be
-  useful. Its mount-by-name request is what `MOUNT` would use.
+  useful. Its mount-by-name request is what a `DRIVE 1,"NAME"` for a server would use.
 
 ## Not covered
 
@@ -385,4 +411,5 @@ Suggestions, not decisions.
 - DriveWire specification, <https://github.com/DrPitre/DriveWire>, and Using
   DriveWire, <https://sourceforge.net/p/drivewireserver/wiki/Using_DriveWire/>.
 - FujiNet for the CoCo, <https://fujinetwifi.github.io/fujinet-docs/>.
+- SDC-2 User Guide, November 2026, linked from <https://cocosdc.blogspot.com/>.
 - CoCopedia, <https://www.cocopedia.com/wiki/>: ADOS, HDBDOS, RGBDOS, CoCoSDC.

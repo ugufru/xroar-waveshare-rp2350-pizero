@@ -4,7 +4,7 @@ Rewritten 2026-12-29 with the user, replacing the "directory drives" proposal
 of 2026-11-01 (PIZERO-288). **This is the design and the reasons for it.** What was
 built is described in [`virtual-disks.md`](virtual-disks.md), and how to use it in
 [`commands.md`](commands.md); where they differ from this, they are right.
-**Still to build** (2026-12-30): record files (PIZERO-355), `MOUNT` (367), starting in
+**Still to build** (2026-12-30): record files (PIZERO-355), `DRIVE n,"X"` (367), starting in
 `/coco` (373), Tab (370), `FREE` (360), and trying the sector commands on a folder (361).
 
 ## The idea
@@ -41,10 +41,10 @@ there is nothing new to keep track of, and `LOAD"X"` and `LOAD"X:0"` agree.
   current drive, `CD".."` comes out to the folder it is in. Inside, the original
   Disk BASIC does the work, so everything a disk can do still works. Outside, a
   `.DSK` is one file: `COPY` and `KILL` act on the whole image.
-- **Drives 1 to 3 are shortcuts** for software that names a drive. F12 and `MOUNT`
+- **Drives 1 to 3 are shortcuts** for software that names a drive. F12 and `DRIVE n,"X"`
   fill them. `DRIVE 1` makes drive 1 the current one, as it does today.
 - **`CD` is for now, F12 is for keeps.** F12's choices go into `drives.txt`. `CD`
-  and `MOUNT` last until power-off, so a program cannot change the set-up.
+  and `DRIVE n,"X"` last until power-off, so a program cannot change the set-up.
 - **Power-on** starts where `drives.txt` says, and in `/coco` on a card without one.
 - Changing place while files are open on that drive is refused.
 
@@ -70,7 +70,7 @@ there is nothing new to keep track of, and `LOAD"X"` and `LOAD"X:0"` agree.
 | Command | In a folder | In a `.DSK` |
 | --- | --- | --- |
 | `DIR`, `DIR"*.BIN"`, `DIR"GAMES"` | ours | ours, the same layout |
-| `CD`, `MKDIR`, `RMDIR`, `MOUNT` | ours | `CD` and `MOUNT` ours; no folders inside a disk |
+| `CD`, `MKDIR`, `RMDIR`, `DRIVE n,"X"` | ours | `CD` and `DRIVE n,"X"` ours; no folders inside a disk |
 | `RUN"X"` | ours: finds out what X is | the same |
 | `LOAD LOADM MERGE SAVE SAVEM` | the ROM's, on our file routines | the ROM's |
 | `OPEN CLOSE PRINT# INPUT# GET PUT` and so on | the ROM's, on our file routines | the ROM's |
@@ -114,8 +114,8 @@ file needs a buffer from it, so how many can be open at once has to be measured.
 | What | How it goes on working |
 | --- | --- |
 | Files inside a `.DSK` | `CD` into it |
-| Programs that name a drive | Drive 0 is where you are; 1 to 3 from F12 or `MOUNT` |
-| Games with a second disk | `MOUNT 0,"DISK2.DSK"`, or F12, without a restart |
+| Programs that name a drive | Drive 0 is where you are; 1 to 3 from F12 or `DRIVE n,"X"` |
+| Games with a second disk | `DRIVE 0,"DISK2.DSK"`, or F12, without a restart |
 | Software that reads sectors, copy protection, `DOS` boot disks, NitrOS-9 | A `.DSK` in a drive, with the original ROM and controller, as today |
 | `DSKI$` or a sector reader aimed at a folder | The made-up floppy, read-only, as built |
 | Programs that ask `FREE` if there is room | An answer that means yes (PIZERO-360) |
@@ -147,7 +147,7 @@ own file commands no longer go through it.
 5. **PIZERO-352** `SAVE` and **353** `SAVEM`: built, with `OPEN "O"`.
 6. **PIZERO-356** `KILL`, **357** `RENAME`, **358** `COPY`, **366** `MKDIR` and `RMDIR`: built.
 7. **PIZERO-354**, sequential files, built except append; **355**, record files.
-8. **PIZERO-373** start in a folder, **367** `MOUNT`, **361** and **360** the leftovers.
+8. **PIZERO-373** start in a folder, **367** `DRIVE n,"X"`, **361** and **360** the leftovers.
 
 The card first. A USB drive (PIZERO-78) can use the same design later. OS-9 and the
 Forth kernel are outside it: they reach files through PIZERO-70 to 72.

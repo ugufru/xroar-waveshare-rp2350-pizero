@@ -5,7 +5,7 @@ changing a ROM. A working reference: add what you learn, and say how you know.
 
 **Status, 2026-12-30:** in the product build and run on the board as both
 machines: RESTART, DIR, CD, EDIT, KILL, RENAME, COPY, MKDIR, RMDIR, INFO and RUN
-(`basic_commands` in settings.txt turns them off). MOUNT is not built (PIZERO-367).
+(`basic_commands` in settings.txt turns them off). `DRIVE 1,"X.DSK"` is not built (PIZERO-367).
 What the commands do is in [`commands.md`](commands.md); the whole picture,
 with what is and is not intercepted, is in [`virtual-disks.md`](virtual-disks.md).
 Host tests with the real `coco3.rom` and `disk11.rom`: `test_basic_commands`,
@@ -120,7 +120,7 @@ that the ROM's own bytes are at `$ADC6`, and `basic_word_match`
 ## Command or routine?
 
 Trap the **command** here when the whole thing is ours: DIR, CD, MKDIR, RMDIR,
-MOUNT, RUN, and KILL, RENAME and COPY in a folder. Trap the **routines underneath**
+DRIVE with a name, RUN, and KILL, RENAME and COPY in a folder. Trap the **routines underneath**
 when BASIC still does most of the work: LOAD, SAVE, OPEN and PRINT# share four of
 them, and the name parser, in `docs/decb-file-routines.md`. Which commands go which
 way, and why, is in [`directory-drives-proposal.md`](directory-drives-proposal.md).
