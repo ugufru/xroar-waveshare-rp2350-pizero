@@ -70,6 +70,11 @@ void coco_machine_set_orchestra90(_Bool on);
  * setting turns it off). tx_pop takes a byte the CoCo sent; rx_push hands it
  * one, which lands at MIDI's rate. active: software has set the chip up. */
 void  coco_machine_set_midi_pak(_Bool on);
+/* PIZERO-396: the Zero port at $FF64-$FF67 (zero_port.h). */
+struct zero_port; struct zp_host; struct zp_map;
+void coco_machine_set_zero_port(const struct zp_host *host, _Bool on);
+struct zero_port *coco_machine_zero_port(void);
+void coco_machine_zero_map(struct zp_map *m);
 _Bool coco_machine_midi_tx_pop(uint8_t *b);
 _Bool coco_machine_midi_rx_push(uint8_t b);
 _Bool coco_machine_midi_active(void);

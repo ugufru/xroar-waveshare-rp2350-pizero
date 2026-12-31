@@ -54,6 +54,7 @@ extern "C" {
 #include "cpu_prof.h"        // PIZERO-209: empty unless CPU_PROF
 #include "coco_fastbus.h"     // PIZERO-131: RAM and ROM read by the core itself
 #include "acia6850.h"         // PIZERO-287: the MIDI Pak
+#include "zero_port.h"        // PIZERO-396, host-tested
 #include "tcc1014/tcc1014.h"   // PIZERO-133: the CoCo 3's GIME
 }
 
@@ -888,6 +889,12 @@ static bool g_acia_on = true;
 static struct event g_acia_event;
 static bool g_acia_event_ready = false;
 static bool g_cart_line = true;              // what PIA1 CB1 was last given
+// PIZERO-396: the Zero port at $FF64-$FF67. Out of line, as the ACIA's below.
+static struct zero_port g_zero;
+static bool g_zero_on;
+static inline bool zero_owns(uint16_t a) { return g_zero_on && zp_owns(a); }
+static uint8_t __attribute__((noinline)) zero_bus_read(uint16_t a) { return zp_read(&g_zero, a); }
+static void __attribute__((noinline)) zero_bus_write(uint16_t a, uint8_t v) { zp_write(&g_zero, a, v); }
 static inline bool acia_owns(uint16_t a) { return g_acia_on && (a & 0xFFFE) == 0xFF6E; }
 static void acia_after(void);
 // Out of line and in flash: the bus functions above run from RAM, and an
@@ -1260,6 +1267,8 @@ extern "C" void HOT_FUNC(coco_mem_cycle)(void *sptr, _Bool RnW, uint16_t A) {
         g_m.cpu->D = ayb_read(&g_ayb, A);                // PIZERO-149
     } else if (RnW && acia_owns(A)) {
         g_m.cpu->D = acia_bus_read(A);                   // PIZERO-287
+    } else if (RnW && zero_owns(A)) {
+        g_m.cpu->D = zero_bus_read(A);                   // PIZERO-396
     } else if (RnW) {
         switch (g_m.sam->S) {
         case 0:  g_m.cpu->D = g_m.ram[A]; break;
@@ -1315,6 +1324,8 @@ extern "C" void HOT_FUNC(coco_mem_cycle)(void *sptr, _Bool RnW, uint16_t A) {
             orch_write(A, g_m.cpu->D);                  // PIZERO-148
         } else if (acia_owns(A)) {
             acia_bus_write(A, g_m.cpu->D);              // PIZERO-287
+        } else if (zero_owns(A)) {
+            zero_bus_write(A, g_m.cpu->D);              // PIZERO-396
         } else if ((A & 0xFFE0) == 0xFF00) {
             mc6821_write(g_m.pia0, A, g_m.cpu->D);
             if (A & 1) g_m.pia_irq_dirty = true;       // CRA/CRB write may change IRQ enable
@@ -1516,6 +1527,9 @@ static void HOT_FUNC(coco3_cpu_cycle)(void *sptr, int ncycles, bool RnW, uint16_
     } else if (acia_owns(A)) {                          // PIZERO-287
         if (RnW) *D = acia_bus_read(A);
         else     acia_bus_write(A, *D);
+    } else if (zero_owns(A)) {                          // PIZERO-396
+        if (RnW) *D = zero_bus_read(A);
+        else     zero_bus_write(A, *D);
     } else
     switch (coco3_bus_cycle(&g_c3bus, g_gime3->S, g_gime3->RAS, g_gime3->Z, RnW, A, D)) {
     case C3_BUS_PIA0:
@@ -2334,6 +2348,32 @@ static void acia_power_on(void) {
 // Settings are applied again whenever they are re-read; only a change resets
 // the chip, since a reset holds TDRE low and a program waiting to send (Lyra
 // polls TDRE) would wait for ever.
+// PIZERO-396: the CoCo's memory as the 6809 sees it now, for the Zero port.
+extern "C" void coco_machine_zero_map(struct zp_map *m) {
+    memset(m, 0, sizeof *m);
+#ifdef COCO3
+    if (g_c3) {
+        for (unsigned p = 0; p < 8; p++) { m->rd[p] = coco_fastbus.rd[p]; m->wr[p] = coco_fastbus.wr[p]; }
+        m->top = 0xFE00;
+        m->lo = g_c3bus.ram_lo; m->hi = g_c3bus.ram_hi;
+        return;
+    }
+#endif
+    m->top = 0xFF00;
+    for (unsigned p = 0; p < 8; p++) {
+        uint32_t a = p << 13;
+        if (p < 4 || g_m.sam_ty) m->rd[p] = m->wr[p] = g_m.ram + a;
+        else if (p < 6) m->rd[p] = g_m.rom + (a & 0x3FFF);
+        else if (g_m.cart_rom && g_m.cart_mask >= 0x1FFF) m->rd[p] = g_m.cart_rom + (a & g_m.cart_mask);
+    }
+}
+extern "C" struct zero_port *coco_machine_zero_port(void) { return &g_zero; }
+extern "C" void coco_machine_set_zero_port(const struct zp_host *host, bool on) {
+    g_zero.host = host;
+    if (g_zero_on && !on) zp_reset(&g_zero);
+    g_zero_on = on && host;
+}
+
 extern "C" void coco_machine_set_midi_pak(bool on) {
     if (on == g_acia_on) return;
     g_acia_on = on;
@@ -2581,6 +2621,7 @@ static void commands_attach(void) {
 }
 
 static void commands_forget(void) {              // the machine is being reset
+    zp_reset(&g_zero);                           // PIZERO-396
     if (g_cmd_active) g_cmds->cancel();
     g_cmd_active = false;
     if (g_cmds && g_cmds->reset) g_cmds->reset();

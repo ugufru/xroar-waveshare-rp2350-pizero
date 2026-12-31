@@ -224,6 +224,9 @@ extern const struct decbs_card coco_boot_files;
 // PIZERO-357, 358: and for COPY and RENAME (copy_command.h).
 struct copy_env;
 extern const struct copy_env coco_boot_copy;
+// PIZERO-397, 398, 399: and for the Zero port (zero_files.h). report is main.cpp's.
+struct zf_card;
+extern struct zf_card coco_boot_zero;
 // PIZERO-366: and for MKDIR and RMDIR (folder_command.h).
 struct folder_env;
 extern const struct folder_env coco_boot_folders;

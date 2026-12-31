@@ -38,7 +38,8 @@ extern "C" {
 #include "dmk.h"                // PIZERO-320: DMK images, host-tested
 #include "drive_browse.h"       // PIZERO-293: card paths, host-tested
 #include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
-#include "dir_command.h"        // PIZERO-359: DIR, host-tested
+#include "dir_command.h"
+#include "zero_files.h"        // PIZERO-359: DIR, host-tested
 #include "soak_log.h"           // PIZERO-379: reading the log that is running
 #include "copy_command.h"       // PIZERO-357, 358: RENAME and COPY, host-tested
 #include "folder_command.h"     // PIZERO-366: MKDIR and RMDIR, host-tested
@@ -2380,6 +2381,76 @@ static void dir_close(void *ctx) {
 }
 
 const struct dirc_src coco_boot_dir_src = { dir_open, dir_rewind, dir_next, dir_kind, dir_free_k, dir_close };
+
+// ---- the Zero port (PIZERO-397, 398, 399, zero_files.h) ----
+
+struct zc_dir { DIR dir; FILINFO fi; };
+static void zc_item(const FILINFO *fi, struct dirc_item *it, uint32_t *when) {
+    snprintf(it->name, sizeof it->name, "%s", fi->fname);
+    it->size = fi->fsize > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)fi->fsize;
+    it->kind = (fi->fattrib & AM_DIR) ? DIRC_FOLDER : DIRC_UNKNOWN;
+    *when = (uint32_t)fi->fdate << 16 | fi->ftime;
+}
+static void *zc_dir_open(const char *path) {
+    struct zc_dir *d = (struct zc_dir *)malloc(sizeof *d);
+    if (d && f_opendir(&d->dir, path) == FR_OK) return d;
+    free(d);
+    return nullptr;
+}
+static int zc_dir_next(void *h, struct dirc_item *it, uint32_t *when) {
+    struct zc_dir *d = (struct zc_dir *)h;
+    do {
+        if (f_readdir(&d->dir, &d->fi) != FR_OK) return -1;
+        if (!d->fi.fname[0]) return 0;
+    } while (d->fi.fname[0] == '.' || (d->fi.fattrib & (AM_HID | AM_SYS)));
+    zc_item(&d->fi, it, when);
+    return 1;
+}
+static void zc_dir_close(void *h) { f_closedir(&((struct zc_dir *)h)->dir); free(h); }
+static bool zc_stat(const char *path, struct dirc_item *it, uint32_t *when) {
+    FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
+    bool ok = fi && f_stat(path, fi) == FR_OK;
+    if (ok) zc_item(fi, it, when);
+    free(fi);
+    return ok;
+}
+// An image in a drive is read through the drive: FatFs does not open a file
+// again that is open for writing. If F12 changes the drive, reading ends.
+struct zc_img { int drive; char path[sizeof g_dsk_path[0]]; FIL f; };
+static void *zc_img_open(const char *path) {
+    struct zc_img *g = (struct zc_img *)malloc(sizeof *g);
+    if (!g) return nullptr;
+    snprintf(g->path, sizeof g->path, "%s", path);
+    for (g->drive = 0; g->drive < COCO_NDRIVE; g->drive++)
+        if (g_dsk_open[g->drive] && !g_dsk_dir((unsigned)g->drive) && !strcasecmp(g_dsk_path[g->drive], path)) return g;
+    g->drive = -1;
+    if (f_open(&g->f, path, FA_READ) == FR_OK) {
+        if (f_size(&g->f) % 256 == 0) return g;          // a .DMK is not a plain image
+        f_close(&g->f);
+    }
+    free(g);
+    return nullptr;
+}
+static int zc_img_read(void *h, unsigned track, unsigned sector, uint8_t *out, int count) {
+    struct zc_img *g = (struct zc_img *)h;
+    FIL *f = &g->f;
+    if (g->drive >= 0) {
+        if (!g_dsk_open[g->drive] || strcasecmp(g_dsk_path[g->drive], g->path)) return 1;
+        if (g_dsk_dmk(g->drive)) {                       // its sectors are not in a row
+            for (int i = 0; i < count; i++)
+                if (coco_boot_disk_read_sector((unsigned)g->drive, track, sector + (unsigned)i, out + 256 * i)) return 1;
+            return 0;
+        }
+        f = &g_dsk_file[g->drive];
+    }
+    if (track > 34 || sector < 1 || sector + (unsigned)count > 19) return 1;
+    UINT want = (UINT)count * 256, got = 0;
+    if (f_lseek(f, (FSIZE_t)(track * 18 + sector - 1) * 256) != FR_OK) return 1;
+    return f_read(f, out, want, &got) != FR_OK || got != want;
+}
+static void zc_img_close(void *h) { if (((struct zc_img *)h)->drive < 0) f_close(&((struct zc_img *)h)->f); free(h); }
+struct zf_card coco_boot_zero = { &coco_boot_files, zc_dir_open, zc_dir_next, zc_dir_close, zc_stat,
+    zc_img_open, zc_img_read, zc_img_close, nullptr };
 const size_t coco_boot_dir_ctx_size = sizeof(struct dir_ctx);
 
 #include "text_card.h"          // card_code / card_center_col, host-tested

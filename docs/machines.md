@@ -56,7 +56,8 @@ the cartridge being started and the settings are put back afterwards. The log sh
 of the machine at power-on and at every cold start (`[machine] ... state`): for the same kind of
 machine and the same color settings they are equal, or something survived.
 
-The emulated **reset button** is not this: as on a real CoCo it keeps memory and the program in it.
+There is no warm start: the board's own reset button (marked RUN) restarts the whole board, and a real
+CoCo's reset button, which keeps the program in memory, has no counterpart here.
 
 ## How it works
 
@@ -64,7 +65,7 @@ The machine is only a **starting point** (`settings_profile`, `src/settings.h:13
 machines turn on one list of settings, and the two stock machines leave all of them off:
 
 ```
-sn76489  coco_psg  symphony12  orchestra90  midi_pak
+sn76489  coco_psg  symphony12  orchestra90  midi_pak  zero_port
 sound_sources = all  joystick_quiet  key_repeat  basic_commands
 gime_palette  gime_timer  font = 6847t2  lowercase      (these four change the CoCo 2 only)
 ```

@@ -123,6 +123,7 @@ extern "C" {
 #include "dir_command.h"       // PIZERO-359
 #include "text_command.h"      // PIZERO-365
 #include "decb_steps.h"        // PIZERO-350
+#include "zero_files.h"        // PIZERO-396
 #include "copy_command.h"      // PIZERO-357, 358
 #include "folder_command.h"    // PIZERO-366
 #include "run_command.h"       // PIZERO-369
@@ -1727,7 +1728,48 @@ static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
 static struct decbs g_decbs;                      // PIZERO-350: files open in folders
-static bool basic_routine(struct basic_ctx *c) { g_decbs.card = &coco_boot_files; return decbs_routine(&g_decbs, c); }
+// PIZERO-396: the Zero port. The drive a program starts in is the one BASIC
+// was in when it loaded it: BASIC's own memory may be gone by the time it asks.
+static struct zf g_zf = { .card = &coco_boot_zero };
+static uint32_t g_last_late;                      // late frames in the last second
+static bool midi_connected(void);
+static uint8_t zero_ask(uint8_t cmd) {
+    const struct coco_settings *s = &g_settings;
+    char t[32];
+    switch (cmd) {
+    case ZP_MACHINE: { bool plus = s->machine == MACH_COCOZERO || s->machine == MACH_COCO2PLUS; return (uint8_t)((IS_COCO3() ? 2 : 0) + plus); }
+    case ZP_RAM:       return IS_COCO3() ? 8 : 4;                           // 16K blocks
+    case ZP_HAS_FILES: return 0x01 | 0x04 | 0x08;                           // read, folders, inside a .DSK; no writing yet
+    case ZP_HAS_SOUND: return (uint8_t)((s->sn76489 ? 1 : 0) | (s->coco_psg ? 2 : 0) | (s->symphony12 ? 4 : 0) | (s->orchestra90 ? 8 : 0));
+    case ZP_HAS_MIDI:  return (uint8_t)((s->midi_pak ? 1 : 0) | (midi_connected() ? 2 : 0));
+    case ZP_HAS_CLOCK: return coco_boot_clock_text(t, sizeof t, nullptr, 0) ? 1 : 0;
+    case ZP_SPEED:     return (uint8_t)(g_last_fps >= 60 ? 100 : g_last_fps * 100 / 60);
+    case ZP_LATE:      return (uint8_t)(g_last_late > 255 ? 255 : g_last_late);
+    }
+    return 0;
+}
+static bool zero_time(uint8_t out[7]) {
+    char t[32];
+    unsigned y, mo, d, h, mi, s;
+    if (!coco_boot_clock_text(t, sizeof t, nullptr, 0) || sscanf(t, "%u-%u-%u %u:%u:%u", &y, &mo, &d, &h, &mi, &s) != 6) return false;
+    const uint8_t v[7] = { (uint8_t)(y >> 8), (uint8_t)y, (uint8_t)mo, (uint8_t)d, (uint8_t)h, (uint8_t)mi, (uint8_t)s };
+    memcpy(out, v, 7);
+    return true;
+}
+static void zero_log(const char *text) {
+    char t[ZP_NAME];
+    size_t n = 0;
+    for (; text[n]; n++) t[n] = text[n] >= 0x20 && text[n] < 0x7F ? text[n] : '?';
+    t[n] = 0;
+    Serial.printf("[program] %s\r\n", t);
+}
+static const struct zp_host k_zero_host = { coco_machine_zero_map, zero_ask, zero_time, zero_log };
+
+static bool basic_routine(struct basic_ctx *c) {
+    if (c->pc == DECBS_PARSED) g_zf.drive = c->peek(DECB_DEFDRV) & 3;
+    g_decbs.card = &coco_boot_files;
+    return decbs_routine(&g_decbs, c);
+}
 static bool g_rom_next;                           // the next statement is one we gave back
 static void basic_reset(void) { decbs_reset(&g_decbs); g_rom_next = false; }
 static const struct basic_commands k_basic_commands = {
@@ -1742,6 +1784,7 @@ static void settings_apply(void) {
     coco_machine_set_ay_carts(st->coco_psg, st->symphony12, st->symphony12_stereo);   // PIZERO-149/250
     coco_machine_set_orchestra90(st->orchestra90);        // PIZERO-148
     coco_machine_set_midi_pak(st->midi_pak);              // PIZERO-287
+    coco_machine_set_zero_port(&k_zero_host, st->zero_port);   // PIZERO-396
 #ifdef USB_AUDIO
     usb_audio_set_db(st->usb_audio_db);                   // PIZERO-255, before a DAC is set up
     usb_audio_enable(st->usb_audio);                      // PIZERO-255
@@ -1758,10 +1801,10 @@ static void settings_apply(void) {
     coco_machine_set_commands(st->basic_commands ? &k_basic_commands : nullptr);   // PIZERO-349
     coco_machine_palette_set_default(st->color_set ? st->color : nullptr, st->color_set);
     dvi_sio_tmds_encode = st->video_hw_encode;   // PIZERO-175: from the next scanline
-    Serial.printf("[settings] machine=%s sn76489=%s coco_psg=%s symphony12=%s orchestra90=%s midi_pak=%s usb_audio=%s/%ddB sound_sources=%s joystick_quiet=%s volume=%u audio_lowpass=%u artifact_colors=%s gime_palette=%s gime_timer=%s "
+    Serial.printf("[settings] machine=%s sn76489=%s coco_psg=%s symphony12=%s orchestra90=%s midi_pak=%s zero_port=%s usb_audio=%s/%ddB sound_sources=%s joystick_quiet=%s volume=%u audio_lowpass=%u artifact_colors=%s gime_palette=%s gime_timer=%s "
                   "autorun=%s reset_button=%s serial_keyboard=%s joystick_swap=%s font=%s lowercase=%s key_repeat=%s/%ums/%u basic_commands=%s video_encoder=%s soak_log=%s colors_overridden=%04x\r\n",
                   SETTINGS_MACHINE_NAMES[st->machine], st->sn76489 ? "on" : "off",
-                  st->coco_psg ? "on" : "off", st->symphony12 ? (st->symphony12_stereo ? "stereo" : "mono") : "off", st->orchestra90 ? "on" : "off", st->midi_pak ? "on" : "off", st->usb_audio ? "on" : "off", (int)st->usb_audio_db,
+                  st->coco_psg ? "on" : "off", st->symphony12 ? (st->symphony12_stereo ? "stereo" : "mono") : "off", st->orchestra90 ? "on" : "off", st->midi_pak ? "on" : "off", st->zero_port ? "on" : "off", st->usb_audio ? "on" : "off", (int)st->usb_audio_db,
                   st->sound_all ? "all" : "switched", st->joystick_quiet ? "on" : "off", st->volume, (unsigned)st->lowpass_hz,
                   st->artifact == ART_OFF ? "off" : st->artifact == ART_SWAPPED ? "swapped" : "on",
                   st->gime_palette ? "on" : "off", st->gime_timer ? "on" : "off",
@@ -3193,6 +3236,7 @@ void setup() {
 #endif // AUDIO_WAV_DUMP && !AUDIO_WAV_DUMP_BOOT
     disk_overlay_init(present_card, overlay_launch_request);   // PIZERO-81: F12 overlay
     disk_overlay_set_info(info_lines);                         // PIZERO-156: F1 INFO
+    coco_boot_zero.report = info_machine;                      // PIZERO-396
     text_editor_init(present_card, on_file_saved);             // PIZERO-146
     g_kt.coco3 = coco_machine_is_coco3();       // PIZERO-215: CTRL, ALT, F1, F2
     if (g_boot_handoff.what == HO_LAUNCH) {      // PIZERO-135: what the switch was for
@@ -3436,6 +3480,19 @@ void loop() {
 
     // Pace to real time; resync if we fell behind rather than spiral.
     next_us += FRAME_PERIOD_US;
+    {   // PIZERO-398: the Zero port's transfer, in what is left of the frame.
+        static uint32_t began, frames_z;
+        struct zero_port *zp = coco_machine_zero_port();
+        bool was = zp->active;
+        if (was && began != zp->serial) { began = zp->serial; frames_z = 0; }
+        if (was) frames_z++;
+        zf_frame(&g_zf, zp, (uint32_t)next_us, [] { return (uint32_t)micros(); });
+        if (was && !zp->active)
+            Serial.printf("[zero] command %02x %s: result %u, %lu bytes, %lu frames | us %lu %lu %lu %lu %lu %lu over %u\r\n", zp->job.cmd, zp->job.name,
+                          (unsigned)zp->last_result, (unsigned long)zp->job.moved, (unsigned long)frames_z,
+                          (unsigned long)g_zf.worst[0], (unsigned long)g_zf.worst[1], (unsigned long)g_zf.worst[2],
+                          (unsigned long)g_zf.worst[3], (unsigned long)g_zf.worst[4], (unsigned long)g_zf.worst[5], g_zf.over);
+    }
 #ifdef CARD_BENCH
     if (g_card_bench_request) {
         g_card_bench_request = false;
@@ -3557,7 +3614,7 @@ void loop() {
                       (unsigned long)g_bad_fps, (unsigned long)g_tele_dropped,
                       (long)s_slack, (unsigned long)s_late,
                       (unsigned long)s_cmax, (unsigned long)s_wmax);
-        g_last_fps = (uint32_t)frames; g_last_slack = (int32_t)s_slack; g_late_total += s_late;
+        g_last_fps = (uint32_t)frames; g_last_slack = (int32_t)s_slack; g_late_total += s_late; g_last_late = s_late;
         s_slack = INT32_MAX;
         s_late = 0;
         s_cmax = s_wmax = 0;
@@ -4069,6 +4126,8 @@ static const char *machine_name(void) {
 
 // PIZERO-385: what INFO says by itself. 31 characters a line at most, so that
 // none wraps on a CoCo 2; info_command.h makes it upper case.
+static bool midi_connected(void) { return TinyUSBDevice.mounted() || g_midih_up; }
+
 static void info_machine(char *out, size_t n) {
     size_t o = 0;
     out[0] = '\0';

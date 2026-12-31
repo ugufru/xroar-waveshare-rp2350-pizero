@@ -1,6 +1,9 @@
 # The Zero port: a way for programs to use the CoCo Zero directly
 
-**Status: proposal, 2026-12-30, for discussion. Nothing here is built.** Tracked as PIZERO-72.
+**Status: the registers are agreed (2026-12-30) and the first piece is built**: the rows marked
+"Built" in the chart. The rest is a plan. Tracked as PIZERO-72, in pieces: 396 the port and its
+questions, 397 `LIST` and `STAT`, 398 `LOAD`, 399 disk images, 400 the library, 401 writing, 402
+folders, 403 `RESTART`, 404 a SID. The setting is `zero_port` ([`SETTINGS.md`](../SETTINGS.md)).
 
 ## Why
 
@@ -70,45 +73,44 @@ One byte, written to `$FF64`. **Below `$80` a command asks something and changes
 
 As in a MIDI manual: every command, whether it needs a request (the pointer in `$FF66`), when it
 finishes, and whether this firmware has it. **At once** means it has finished by the 6809's next
-instruction. **Later** means it runs while the program carries on. Nothing is built yet, so the
-last column is the planned step, from the order of work below.
+instruction. **Later** means it runs while the program carries on.
 
-| No. | Command | Request | Finishes | Does or answers | Step |
+| No. | Command | Request | Finishes | Does or answers | Now |
 | --- | --- | --- | --- | --- | --- |
-| `$01` | `VERSION` | No | At once | The interface's version | 3 |
-| `$10` | `MACHINE` | No | At once | 0 `coco2`, 1 `coco2+`, 2 `coco3`, 3 `cocozero` | 3 |
-| `$11` | `RAM` | No | At once | The CoCo's memory, in 16K blocks | 3 |
-| `$20` | `HAS_FILES` | No | At once | Bits: read, write, folders, inside a `.DSK` | 3 |
-| `$21` | `HAS_SOUND` | No | At once | Bits: SN76489, CoCo PSG, Symphony-12, Orchestra-90, SID | 3 |
-| `$22` | `HAS_MIDI` | No | At once | Bits: the Pak is on, something is connected | 3 |
-| `$23` | `HAS_CLOCK` | No | At once | Bits: the date and time are set | 3 |
-| `$30` | `TEMPERATURE` | No | At once | The chip's, in C | 3 |
-| `$31` | `SPEED` | No | At once | Percent of full speed over the last second | 3 |
-| `$32` | `LATE` | No | At once | Late frames in the last second | 3 |
-| `$40` | `CHART` | Yes | At once | This chart: 32 bytes, a bit for each command this firmware has | 3 |
-| `$41` | `PROFILE` | Yes | At once | The answers to `$00` to `$3F` together, 64 bytes | 3 |
-| `$42` | `REPORT` | Yes | Later | The text `INFO` prints: firmware, board, chip, card, memory | 3 |
-| `$43` | `TIME` | Yes | At once | The date and time | 3 |
-| `$80` | `STOP` | No | At once | Abandons a transfer | 3 |
-| `$81` | `CLOSEALL` | No | At once | Closes every file. One being written is forgotten, the old one kept | 6 |
-| `$82` | `RESTART` | Yes | At once | A cold start. It needs a request so that a stray store cannot do it. Can be switched off | 6 |
-| `$83` | `LOG` | Yes | At once | Adds a line of text to the board's log | 3 |
-| `$90` | `LOAD` | Yes | Later | A whole file into memory, by name | 3 |
-| `$91` | `SAVE` | Yes | Later | Memory to a whole file, by name | 6 |
-| `$92` | `LIST` | Yes | Later | The next names matching a pattern, with size, date and whether each is a folder | 3 |
-| `$93` | `STAT` | Yes | Later | One file's size and date | 3 |
-| `$94` | `OPEN` | Yes | Later | Opens a file | 6 |
-| `$95` | `READ` | Yes | Later | Part of an open file | 6 |
-| `$96` | `WRITE` | Yes | Later | Part of an open file | 6 |
-| `$97` | `CLOSE` | Yes | Later | A new file gets its name now | 6 |
-| `$98` | `CHDIR` | Yes | Later | As `CD` | 6 |
-| `$99` | `MKDIR` | Yes | Later | As `MKDIR` | 6 |
-| `$9A` | `RMDIR` | Yes | Later | As `RMDIR` | 6 |
-| `$9B` | `RENAME` | Yes | Later | As `RENAME` | 6 |
-| `$9C` | `DELETE` | Yes | Later | As `KILL` | 6 |
-| `$A0` | `SID_RESET` | No | At once | Silence, every register zero | Idea |
-| `$A1` | `SID_ALL` | Yes | At once | All 25 writable registers from the buffer | Idea |
-| `$A2` | `SID_SOME` | Yes | At once | Pairs from the buffer: register, value | Idea |
+| `$01` | `VERSION` | No | At once | The interface's version | Built |
+| `$10` | `MACHINE` | No | At once | 0 `coco2`, 1 `coco2+`, 2 `coco3`, 3 `cocozero` | Built |
+| `$11` | `RAM` | No | At once | The CoCo's memory, in 16K blocks | Built |
+| `$20` | `HAS_FILES` | No | At once | Bits: read, write, folders, inside a `.DSK` | Built |
+| `$21` | `HAS_SOUND` | No | At once | Bits: SN76489, CoCo PSG, Symphony-12, Orchestra-90, SID | Built |
+| `$22` | `HAS_MIDI` | No | At once | Bits: the Pak is on, something is connected | Built |
+| `$23` | `HAS_CLOCK` | No | At once | Bits: the date and time are set | Built |
+| `$30` | `TEMPERATURE` | No | At once | The chip's, in C | PIZERO-386 |
+| `$31` | `SPEED` | No | At once | Percent of full speed over the last second | Built |
+| `$32` | `LATE` | No | At once | Late frames in the last second | Built |
+| `$40` | `CHART` | Yes | At once | This chart: 32 bytes, a bit for each command this firmware has | Built |
+| `$41` | `PROFILE` | Yes | At once | The answers to `$00` to `$3F` together, 64 bytes | Built |
+| `$42` | `REPORT` | Yes | Later | The text `INFO` prints: firmware, board, chip, card, memory | Built |
+| `$43` | `TIME` | Yes | At once | The date and time, 7 bytes: year (2), month, day, hour, minute, second | Built |
+| `$80` | `STOP` | No | At once | Abandons a transfer | Built |
+| `$81` | `CLOSEALL` | No | At once | Closes every file. One being written is forgotten, the old one kept | PIZERO-401 |
+| `$82` | `RESTART` | Yes | At once | A cold start. It needs a request so that a stray store cannot do it. Can be switched off | PIZERO-403 |
+| `$83` | `LOG` | Yes | At once | Adds a line of text, the request's name, to the board's serial log | Built |
+| `$90` | `LOAD` | Yes | Later | A whole file into memory, by name | Built |
+| `$91` | `SAVE` | Yes | Later | Memory to a whole file, by name | PIZERO-401 |
+| `$92` | `LIST` | Yes | Later | The next names matching a pattern, with size, date and whether each is a folder | Built |
+| `$93` | `STAT` | Yes | Later | One file's size and date | Built |
+| `$94` | `OPEN` | Yes | Later | Opens a file | PIZERO-401 |
+| `$95` | `READ` | Yes | Later | Part of an open file | PIZERO-401 |
+| `$96` | `WRITE` | Yes | Later | Part of an open file | PIZERO-401 |
+| `$97` | `CLOSE` | Yes | Later | A new file gets its name now | PIZERO-401 |
+| `$98` | `CHDIR` | Yes | Later | As `CD` | PIZERO-402 |
+| `$99` | `MKDIR` | Yes | Later | As `MKDIR` | PIZERO-402 |
+| `$9A` | `RMDIR` | Yes | Later | As `RMDIR` | PIZERO-402 |
+| `$9B` | `RENAME` | Yes | Later | As `RENAME` | PIZERO-402 |
+| `$9C` | `DELETE` | Yes | Later | As `KILL` | PIZERO-402 |
+| `$A0` | `SID_RESET` | No | At once | Silence, every register zero | PIZERO-404 |
+| `$A1` | `SID_ALL` | Yes | At once | All 25 writable registers from the buffer | PIZERO-404 |
+| `$A2` | `SID_SOME` | Yes | At once | Pairs from the buffer: register, value | PIZERO-404 |
 
 `LIST` and `LOAD` are all `gmplay` needs.
 
@@ -159,6 +161,37 @@ WAIT    LDA     REQUEST+19      ; this request's own status
 | 20 | Which open file |
 | 21-23 | Zero, kept for later |
 
+### Results
+
+In `$FF64` when a command is refused, and in byte 19 of the request when one with a request ends:
+
+| | |
+| --- | --- |
+| 0 | Done |
+| 1 | Not a command this firmware has |
+| 2 | No request: the pointer is zero |
+| 3 | A bad request, or a name or position that makes no sense |
+| 4 | Another transfer is running |
+| 5 | Not found |
+| 6 | The card or the disk image could not be read |
+| 7 | Too big: the buffer is full, and there was more |
+| 8 | `LIST`: the buffer is full; ask again, with the position all `$FF`, for the rest |
+| 9 | Stopped by `STOP` |
+| 10 | No memory left on the board |
+
+### What `LIST` and `STAT` give
+
+`LIST` fills the buffer with entries, folders first and then by name as `DIR` does, and a zero byte
+after the last. `STAT` gives one entry and no zero.
+
+| Bytes | Field |
+| --- | --- |
+| 0 | This entry's length, so the next one is that much further on |
+| 1 | 1 for a folder, else 0 |
+| 2-5 | Size |
+| 6-9 | Date and time as the card's file system keeps them; 0 inside a disk image |
+| 10- | The name, ending in a zero byte |
+
 ### The rules
 
 - **One transfer at a time, and everything else in between.** While a "later" command runs, another
@@ -168,7 +201,7 @@ WAIT    LDA     REQUEST+19      ; this request's own status
   yes) and whether a transfer is running (`$80`). How a transfer ended is in its own request, so a
   command given meanwhile cannot hide it.
 - **The pointer stays** until it is changed, and commands that need no request never look at it. It
-  is zero after a cold start or a reset, which means "not set".
+  is zero after a cold start, which means "not set".
 - **Interrupts.** A program that gives commands from an interrupt as well must hold interrupts off
   between setting the pointer and storing the command, or between a question and its answer.
 - **A bad request does nothing.** The command fails if the pointer is zero, if the first byte is not
@@ -206,7 +239,7 @@ board has the time to emulate a SID beside a CoCo 3 has not been measured.
   `/COCO/DSK/GMSONG1.DSK/*.MID`. A drive number in front, `1:*.MID`, means what is in that drive.
   So one program works from a folder or from disks with no floppy code. Files in an image have no
   date. Changing anything inside one gives an error.
-- **RESTART, Ctrl-Esc and the reset button** stop any transfer and close every file.
+- **RESTART, Ctrl-Esc and the board's reset button** stop any transfer and close every file.
 
 ## How fast
 
@@ -230,7 +263,21 @@ takes 0.13 seconds when the machine is quiet and about half a second under twelv
 late frame. Finding and opening the file took 2.7 ms once, which is more than a busy frame has, so
 opening also has to be started in a frame with room, or be done in parts.
 
-Not yet known: the last test while playing counted 323 missing sound samples (7 ms) with no late
+**The port itself**, measured on the board 2026-12-31, as a CoCo 3 at the BASIC prompt. Every song
+arrived identical to the original:
+
+| `LOAD` of | From | Frames | Late |
+| --- | --- | --- | --- |
+| 55,730 bytes | A folder | 8 | 0 |
+| 40,130 bytes | A folder | 6 | 0 |
+| 55,730 bytes | A disk image that is not in a drive | 10 | 1 |
+| 40,130 bytes | The disk image in drive 0 | 12 to 13 | 1 |
+
+A disk image is slower, and by how much differs: reading 2K took 2.5 ms from one and 5.2 ms from
+the other. So each load learns from its own slowest read how much room to leave. A folder is the
+better place for a new program's files.
+
+Not yet known: loading through the port while music plays. The last test while playing counted 323 missing sound samples (7 ms) with no late
 frame. It came straight after the 8K test, which had drained the sound buffer, so it is probably
 that test's tail. It has to be repeated by itself.
 
