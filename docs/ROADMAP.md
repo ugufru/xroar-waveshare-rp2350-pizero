@@ -279,7 +279,7 @@ LOADM (`364`, `350`, `351`), SAVE and SAVEM (`352`, `353`), KILL, RENAME and COP
 Next, in order:
 
 1. `354` the rest of sequential files (append, how many at once), and `355` record files.
-2. `373` start in a folder, `367` `DRIVE 1,"X.DSK"`, `361` and `360` the leftovers.
+2. `373` start in a folder, `367` `DRIVE 1,"X.DSK"` (built), `361` and `360` the leftovers.
 3. Polish: `377` Mac and PC line ends, `381` COPY, `376` DIR.
 
 Separate from the commands: `370` Tab completes file names, `371` brings back the last
@@ -348,7 +348,8 @@ deferred.
 - **Storage**: `PIZERO-70` → `71` → `72` → `73` → `74`; `PIZERO-79` needs 73
   for the default cart. Folders: `PIZERO-289` → `290` → `293`; `349` → the BASIC commands; `289` → `297`; `294` → `295`; `299` → `303`;
   `304` before `297`'s reports; `296` uses `205` for `.md`. `PIZERO-62`'s GIME timer occupies `$FF90-$FF95`, so
-  `PIZERO-72`'s hypercall registers must go elsewhere.
+  `PIZERO-72`'s registers must go elsewhere: `$FF64-$FF67` is proposed in
+  [`zero-port-proposal.md`](zero-port-proposal.md).
 - **Joystick**: the injection API from `PIZERO-13` is the shared root;
   `PIZERO-50` reuses it.
 - **Fonts**: `PIZERO-57`'s remembered choice uses the existing whole-file write.
