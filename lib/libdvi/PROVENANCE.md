@@ -46,3 +46,11 @@ documented by `PIZERO-NN` references in the source comments:
   the firmware sets, while it waits for a free TMDS buffer instead of only
   sleeping, so core 1 can decode the CoCo 3's lines between scanlines
   (PIZERO-330). The profiling build times that wait (`g_dvi_c1_wait_us`).
+- A scanline that is not ready sends the last one again, from
+  `dma_list_active` (PIZERO-407). Upstream sends solid red from a list of its
+  own, `dma_list_error`, removed here: it had none of the HDMI framing, and one
+  such line could cost the signal. `g_dvi_irq_us`, `g_dvi_gap_us`, `g_dvi_late`
+  and `g_dvi_nodata` count how the line interrupt keeps up.
+- Nothing the line interrupt does on a normal line reads flash (PIZERO-407):
+  the packet is cleared without `memset`, and the channel-status table is placed
+  in RAM by name.

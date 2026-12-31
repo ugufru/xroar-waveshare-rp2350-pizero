@@ -3619,6 +3619,12 @@ void loop() {
         s_late = 0;
         s_cmax = s_wmax = 0;
         tprintf("%s\r\n", g_run_line);
+        {   // PIZERO-407: whether core 1 queued every video line in time.
+            extern volatile uint32_t g_dvi_irq_us, g_dvi_gap_us, g_dvi_late, g_dvi_nodata;
+            tprintf("[video] irq=%luus gap=%luus late=%lu nodata=%lu\r\n", (unsigned long)g_dvi_irq_us,
+                    (unsigned long)g_dvi_gap_us, (unsigned long)g_dvi_late, (unsigned long)g_dvi_nodata);
+            g_dvi_irq_us = g_dvi_gap_us = 0;
+        }
         // PIZERO-287: the MIDI Pak, when anything has moved or software set it up.
         { static uint32_t last_out = 0, last_in = 0;
           if (coco_machine_midi_active() || g_midi_out != last_out || g_midi_in != last_in) {

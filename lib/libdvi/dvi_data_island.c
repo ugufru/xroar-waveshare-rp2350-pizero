@@ -153,9 +153,10 @@ static inline int iec_par(unsigned b) { b ^= b >> 4; b ^= b >> 2; b ^= b >> 1; r
 // first, one bit per frame). Byte 0: consumer, linear PCM, copying permitted
 // (bit 2), no pre-emphasis. Byte 2: channel number, filled per subframe.
 // Byte 3: 48 kHz (bit 25). Byte 4: 16-bit words, max 20 (bit 33).
-// Not const: it is read from core 1's scanline IRQ, which must not touch
-// flash (PIZERO-37), and a non-const array lives in RAM.
-static uint8_t iec_cs[24] = { 0x04, 0x00, 0x00, 0x02, 0x02 };
+// Read from core 1's scanline IRQ, which must not touch flash (PIZERO-37), so
+// placed in RAM by name: leaving off the const is not enough, as the compiler
+// sees that nothing writes it and puts it in flash (PIZERO-407).
+static const uint8_t DVI_DI_RAMDATA iec_cs[24] = { 0x04, 0x00, 0x00, 0x02, 0x02 };
 
 static inline unsigned iec_cs_bit(unsigned frame, unsigned chan) {
 	unsigned byte = frame >> 3, bit = frame & 7;
@@ -166,7 +167,10 @@ static inline unsigned iec_cs_bit(unsigned frame, unsigned chan) {
 
 void DVI_DI_RAMFUNC dvi_di_set_audio_samples(dvi_data_packet_t *pkt, const int16_t *lr,
                               int nframes, uint32_t frame_ctr) {
-	memset(pkt, 0, sizeof(*pkt));
+	// Not memset, which is in flash (PIZERO-407); volatile, or the compiler
+	// makes this loop a call to it.
+	volatile uint8_t *z = (volatile uint8_t *)pkt;
+	for (unsigned i = 0; i < sizeof(*pkt); ++i) z[i] = 0;
 	if (nframes < 1) nframes = 1;
 	if (nframes > 4) nframes = 4;
 	pkt->header[0] = 0x02;                                   // Audio Sample Packet

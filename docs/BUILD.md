@@ -297,7 +297,12 @@ show which flash code is hot.
   while `fps` can still read 60. `cmax` and `wmax` (PIZERO-220) are that
   second's worst emulation time and worst whole frame of work (from the end
   of the last frame's wait to the pacing), so a late frame can be put down
-  to the emulation or to the rest of the loop. The logger's own writes (about 8 ms a minute)
+  to the emulation or to the rest of the loop. The `[video]` line (PIZERO-407)
+  says whether core 1 kept up with the picture: `irq` is the second's longest
+  line interrupt and `gap` the longest wait from one to the next (normally
+  about 10 and 33 us), `late` counts lines queued too late and `nodata` lines
+  whose picture was not ready, both since boot and both normally 0. A `nodata`
+  line shows the one above it again. The logger's own writes (about 8 ms a minute)
   are part of what the soak tests.
 - **Hardware acceptance** (audio/video) is listen/look-on-the-monitor and must be
   user-confirmed. Do not mark an issue `done` from a green build alone (see

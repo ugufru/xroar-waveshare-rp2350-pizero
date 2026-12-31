@@ -43,7 +43,6 @@ void dvi_init(struct dvi_inst *inst, uint spinlock_tmds_queue, uint spinlock_col
 	dvi_setup_scanline_for_vblank(inst->timing, inst->dma_cfg, true, &inst->dma_list_vblank_sync);
 	dvi_setup_scanline_for_vblank(inst->timing, inst->dma_cfg, false, &inst->dma_list_vblank_nosync);
 	dvi_setup_scanline_for_active(inst->timing, inst->dma_cfg, (uint32_t*)SRAM_BASE, &inst->dma_list_active);
-	dvi_setup_scanline_for_active(inst->timing, inst->dma_cfg, NULL, &inst->dma_list_error);
 
 	for (int i = 0; i < DVI_N_TMDS_BUFFERS; ++i) {
 		void *tmdsbuf;
@@ -251,6 +250,8 @@ void __dvi_func(dvi_static_framebuf_main_pal8)(struct dvi_inst *inst, const uint
 }
 #endif
 
+extern volatile uint32_t g_dvi_nodata;
+
 static void __dvi_func(dvi_dma_irq_handler)(struct dvi_inst *inst) {
 	// Every fourth interrupt marks the start of the horizontal active region. We
 	// now have until the end of this region to generate DMA blocklist for next
@@ -287,8 +288,9 @@ static void __dvi_func(dvi_dma_irq_handler)(struct dvi_inst *inst) {
 		}
 	}
 	else {
-		// No valid scanline was ready (generates solid red scanline)
+		// No valid scanline was ready: the last one is sent again (below)
 		tmdsbuf = NULL;
+		g_dvi_nodata = g_dvi_nodata + 1;
 		if (inst->timing_state.v_ctr % DVI_VERTICAL_REPEAT == DVI_VERTICAL_REPEAT - 1)
 			++inst->late_scanline_ctr;
 	}
@@ -298,13 +300,13 @@ static void __dvi_func(dvi_dma_irq_handler)(struct dvi_inst *inst) {
 			// PIZERO-30: per-line audio-island repoint (or static framing) before load.
 			if (inst->active_line_callback)
 				inst->active_line_callback();
-			if (tmdsbuf) {
+			// PIZERO-407: with no line ready, the list still holds the last one's.
+			// Upstream sends a solid red line from a list of its own, but that
+			// has none of the HDMI framing ours is given in main.cpp (preamble,
+			// guard band), and a sink can lose the signal over one such line.
+			if (tmdsbuf)
 				dvi_update_scanline_data_dma(inst->timing, tmdsbuf, &inst->dma_list_active);
-				_dvi_load_dma_op(inst->dma_cfg, &inst->dma_list_active);
-			}
-			else {
-				_dvi_load_dma_op(inst->dma_cfg, &inst->dma_list_error);
-			}
+			_dvi_load_dma_op(inst->dma_cfg, &inst->dma_list_active);
 			if (inst->scanline_callback && inst->timing_state.v_ctr % DVI_VERTICAL_REPEAT == DVI_VERTICAL_REPEAT - 1) {
 				inst->scanline_callback();
 			}
@@ -323,14 +325,31 @@ static void __dvi_func(dvi_dma_irq_handler)(struct dvi_inst *inst) {
 	}
 }
 
+// PIZERO-407: how the line interrupt keeps up, for the [video] log line. It has
+// from one line's start to the end of its picture (about 25 us of the 31.8) to
+// queue the next one; past that the screen gets a bad line, or loses sync.
+volatile uint32_t g_dvi_irq_us, g_dvi_gap_us;       // the longest run, and the longest wait from one to the next
+volatile uint32_t g_dvi_late, g_dvi_nodata;         // since boot: lines queued too late, lines with no picture ready
+
+static inline void __dvi_func(dvi_irq_timed)(struct dvi_inst *inst) {
+	static uint32_t last;
+	uint32_t t0 = timer_hw->timerawl;
+	dvi_dma_irq_handler(inst);
+	uint32_t us = timer_hw->timerawl - t0, gap = last ? t0 - last : 0;
+	last = t0;
+	if (us > g_dvi_irq_us) g_dvi_irq_us = us;
+	if (gap > g_dvi_gap_us) g_dvi_gap_us = gap;
+	if (gap + us > 56) g_dvi_late = g_dvi_late + 1;
+}
+
 static void __dvi_func(dvi_dma0_irq)() {
 	struct dvi_inst *inst = dma_irq_privdata[0];
 	dma_hw->ints0 = 1u << inst->dma_cfg[TMDS_SYNC_LANE].chan_data;
-	dvi_dma_irq_handler(inst);
+	dvi_irq_timed(inst);
 }
 
 static void __dvi_func(dvi_dma1_irq)() {
 	struct dvi_inst *inst = dma_irq_privdata[1];
 	dma_hw->ints1 = 1u << inst->dma_cfg[TMDS_SYNC_LANE].chan_data;
-	dvi_dma_irq_handler(inst);
+	dvi_irq_timed(inst);
 }
