@@ -3,7 +3,7 @@
 **Status: the registers are agreed (2026-12-30) and the first piece is built**: the rows marked
 "Built" in the chart. The rest is a plan. Tracked as PIZERO-72, in pieces: 396 the port and its
 questions, 397 `LIST` and `STAT`, 398 `LOAD`, 399 disk images, 400 the library, 401 writing, 402
-folders, 403 `RESTART`, 404 a SID. The setting is `zero_port` ([`SETTINGS.md`](../SETTINGS.md)).
+folders, 403 `RESTART`, 404 a SID, 405 loading while music plays. The setting is `zero_port` ([`SETTINGS.md`](../SETTINGS.md)).
 
 ## Why
 
@@ -32,7 +32,9 @@ by the time it runs, so it has its own floppy code.
 | Names | 8.3 | Long |
 | Code | About 1.1K of floppy code and 335 bytes of buffers | A few short routines; the floppy code only if it wants the fallback |
 
-It keeps its own limit of 128 songs. Changing `gmplay` is that project's work, not this one's.
+It keeps its own limit of 128 songs. Changing `gmplay` was that project's work, and it
+is done: since 2026-12-31 it plays from a folder on the board, and a 40K song loads in 11 frames. It
+stops the music before it loads, so loading while music plays is still untried (PIZERO-405).
 
 ## Is it there?
 
@@ -354,7 +356,7 @@ cannot be changed once programs use them.
 3. **The questions, `LIST`, `STAT` and `LOAD`** (step 3 in the chart), on the file code BASIC's commands already use
    (`struct decbs_card`), with a test program.
 4. **The library**, in assembly and Forth.
-5. **`gmplay` uses it**, in its own project. That is the proof.
+5. **`gmplay` uses it**, in its own project. That is the proof: done.
 6. **Writing, open files and the folder commands.**
 
 ## Source
