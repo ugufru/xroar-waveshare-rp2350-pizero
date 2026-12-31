@@ -7,9 +7,11 @@ ticket (`PIZERO-NN`) and the deep docs (`README.md`, `docs/`). The short ranked
 list of what to pick up next is `roadmap.jsonl` (shown at the top of
 `issues.html`).
 
-_Last updated: 2026-11-08 (a USB MIDI interface on the host port, `PIZERO-305`,
-is now first, with `PIZERO-339` beside it; the `203` soak restarted 11-05.
-Before that, 2026-11-05: `PIZERO-328` measured and deferred for RAM, its fetch step filed as `338`; the CoCo 3 demos at full speed on average:
+_Last updated: 2026-12-31 (the pause when a program starts, `PIZERO-408`, is now
+first; BASIC's file commands work on folders; the Zero port's first piece is
+built and `gmplay` uses it, `396` to `400`; the lost video signal fixed, `407`).
+Before that, 2026-11-08: a USB MIDI interface on the host port, `PIZERO-305`,
+since done, with `339` beside it. 2026-11-05: `PIZERO-328` measured and deferred for RAM, its fetch step filed as `338`; the CoCo 3 demos at full speed on average:
 `PIZERO-326`, `327`, `330`, `331`, `333`, `334` done, SCARED from about 190 to
 136.3 host clocks per emulated cycle; the peaks are `335`. Before that,
 2026-11-01: the CoCo Zero is a CoCo 3, `PIZERO-280`; switching machine in
@@ -35,7 +37,8 @@ with them stayed as `coco2+` (`PIZERO-280`).
 - **Video**: libdvi/PIO DVI, a 640×240 one-byte-a-pixel framebuffer with a
   palette, shown as true **640×480p60** at 252 MHz (`PIZERO-45`, `134`), horizontal blanking 8/92/60 so the control period before
   video meets HDMI's 12px minimum (`PIZERO-233`); CoCo VDG render + blit, NTSC artifact color (`PIZERO-43`), F8
-  cycles artifact colors per game (`PIZERO-186`). Screen fonts: the classic set,
+  cycles artifact colors per game (`PIZERO-186`). A line that is not ready in time
+  repeats the one above it, so a busy moment no longer costs the signal (`PIZERO-407`). Screen fonts: the classic set,
   the 6847T1, and our 6847T2 by default (`PIZERO-166`).
 - **Audio**: streaming data-island audio, the default since `PIZERO-45`. The
   rate servo (`PIZERO-121`) held the ring at its set-point with **0 skips over
@@ -106,7 +109,7 @@ with them stayed as `coco2+` (`PIZERO-280`).
   (`PIZERO-168`, logged to the card by `PIZERO-201`) measured **0.075
   freezes/h**, against 0.46/h in September (`PIZERO-98`). Figures in the
   README's "Stability, measured".
-- **Trust tooling**: 338 host tests in about 15 s (`pio test -e native`,
+- **Trust tooling**: 395 host tests (`pio test -e native`,
   `PIZERO-109`), including a 6809 lockstep harness that runs the live core
   against a frozen reference (`PIZERO-129`). `scripts/soak.py` records and
   analyses soaks; `scripts/qc_flash.py` flashes and logs a batch of boards
@@ -116,26 +119,39 @@ with them stayed as `coco2+` (`PIZERO-280`).
   usb-retrospective, show-prep-retrospective, coco3-retrospective; for the
   hardware's future, supplier-primer and coco-zero-2-proposal.
 
-## Next: a USB MIDI interface on the host port (prioritised 2026-11-08)
+## Next: the pause when a program starts (prioritised 2026-12-31)
 
-**`PIZERO-305`**: a class-compliant USB MIDI interface on the PIO-USB host
-port (the CME 1x1, then the 2x2, straight in and then through the hub) as the
-MIDI Pak's in and out. It is the first device class on the host port beyond
-the keyboard and pad, so it proves the port can host other USB devices, and
-it meets the CoCo Zero standard's MIDI line (`PIZERO-281`). The Pak and its
-router are already built (`PIZERO-287`).
+**`PIZERO-408`**: `RUN` holds one frame for about 43 ms while it finds and opens
+the program, so the sound breaks up at every start. Time the parts first, then
+search the folder once or spread the work over frames, as DIR and COPY do.
 
-Alongside it:
+After it, in the order of `roadmap.jsonl`: `PIZERO-271` (a short check, then
+close), `PIZERO-354` (the rest of sequential files) and `PIZERO-401` (saving
+through the Zero port).
+
+## The Zero port (first piece built 2026-12-31)
+
+Four registers at `$FF64-$FF67` through which a program asks what the machine
+can do and uses the card by file name, without BASIC or a floppy
+([`zero-port-proposal.md`](zero-port-proposal.md), `PIZERO-72`). Done: the
+questions, LIST, STAT and LOAD, disk images included (`396` to `399`), and the
+library, kept in the `coco` project (`400`). `gmplay` plays its songs through it.
+Next: `401` (saving, open files), `402` (folders, RENAME, DELETE), `403`
+(RESTART); then `405` (LOAD while music plays, when a program needs it) and `404`
+(a SID by commands, deferred).
+
+## MIDI: what is left
+
+The USB MIDI interface on the host port is done (`PIZERO-305`). Left:
 
 - **`PIZERO-339`**: MIDI arriving at the Pak during playback freezes the
-  board. MIDI in from the host port goes through the same receive side, so
-  `305` is not working until this is fixed.
-- **`PIZERO-318`**: Lyra and CoCo MIDI 3 on the native port first, so a
+  board. MIDI in from the host port goes through the same receive side.
+- **`PIZERO-318`**: Lyra and CoCo MIDI 3, on the native port first, so a
   software problem is told apart from a host-port problem.
 - **`PIZERO-203`**: the hang is in PIO-USB's timer interrupt, the stack the
   MIDI endpoint joins, so note the hang rate with a MIDI device attached.
 - Later: **`PIZERO-306`** (which USB MIDI port each byte goes to, by port
-  and by channel).
+  and by channel) and **`PIZERO-344`** (the second cable of the CME 2x2).
 
 ## In flight (waiting on a hardware step)
 
@@ -274,12 +290,12 @@ Done: writable `.DSK` drives (`PIZERO-66`), file rules (`289`), the made-up flop
 (`290`), F12's drives and card browser (`293`), stepping in at ROM addresses (`349`:
 about 0.1 ms a frame), RESTART (`374`), CD (`365`, `372`), DIR (`359`), names, LOAD and
 LOADM (`364`, `350`, `351`), SAVE and SAVEM (`352`, `353`), KILL, RENAME and COPY
-(`356` to `358`), MKDIR and RMDIR (`366`), RUN anything (`369`), INFO (`385`) and EDIT (`378` to `380`).
+(`356` to `358`), MKDIR and RMDIR (`366`), DRIVE (`367`), RUN anything (`369`), INFO (`385`) and EDIT (`378` to `380`).
 
 Next, in order:
 
-1. `354` the rest of sequential files (append, how many at once), and `355` record files.
-2. `373` start in a folder, `367` `DRIVE 1,"X.DSK"` (built), `361` and `360` the leftovers.
+1. `408` the pause in RUN (above), then `354` the rest of sequential files (append, how many at once), and `355` record files.
+2. `373` start in a folder, `361` and `360` the leftovers.
 3. Polish: `377` Mac and PC line ends, `381` COPY, `376` DIR.
 
 Separate from the commands: `370` Tab completes file names, `371` brings back the last
