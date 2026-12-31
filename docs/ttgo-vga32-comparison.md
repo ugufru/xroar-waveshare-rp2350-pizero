@@ -181,15 +181,15 @@ bridge; a prebuilt firmware and SD updater; ROM CRC checks.
 
 ## Ideas worth considering here
 
-Item 1 is filed as PIZERO-341; the rest are not filed. In rough order of value for us:
+All are filed. In rough order of value for us:
 
-1. **Prebuilt firmware (.uf2) on releases.** The RP2350 takes a .uf2 by drag-and-drop, which is
+1. **Prebuilt firmware (.uf2) on releases** (PIZERO-341). The RP2350 takes a .uf2 by drag-and-drop, which is
    simpler than their merged ESP32 image. Removes PlatformIO from the user's path entirely.
-2. **A bigger CoCo 3, the 6309, hard disks.** All three follow from PSRAM, which PIZERO-282 is
-   bringing up. Their README is a useful list of what PSRAM bought them, and of the traps
+2. **A bigger CoCo 3, the 6309, hard disks** (PIZERO-409, 410, 411). All three follow from PSRAM, which
+   PIZERO-282 is bringing up. Their README is a useful list of what PSRAM bought them, and of the traps
    (memory fragmentation at mode switches).
-3. **Keyboard as joystick** (arrows and Space), for people with a keyboard and no gamepad.
-4. **ROM CRC check at startup**, naming a bad dump rather than booting into a crash.
-5. **DriveWire over the USB-C device port**, a serial link to a host DriveWire server, without WiFi.
-6. **A composite monitor option for the CoCo 3**, the look many CoCo 3 games were drawn for.
-7. **Speech/Sound Cartridge**: the SP0256 is a larger job; their README names the ROM files it needs.
+3. **Keyboard as joystick** (PIZERO-412; arrows and Space), for people with a keyboard and no gamepad.
+4. **ROM CRC check at startup** (PIZERO-264), naming a bad dump rather than booting into a crash.
+5. **DriveWire over the USB-C device port** (PIZERO-413), a serial link to a host DriveWire server, without WiFi.
+6. **A composite monitor option for the CoCo 3** (PIZERO-414), the look many CoCo 3 games were drawn for.
+7. **Speech/Sound Cartridge** (PIZERO-249, its speech PIZERO-415): the SP0256 is a larger job; their README names the ROM files it needs.

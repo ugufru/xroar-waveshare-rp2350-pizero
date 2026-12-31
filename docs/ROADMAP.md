@@ -354,6 +354,10 @@ deferred.
   quirk) sets the tempo of timer music.
 - **`PIZERO-128`**: the BOOT button as an overlay key. **`PIZERO-80`**: SDIO.
 
+- **From the TTGO comparison** ([`ttgo-vga32-comparison.md`](ttgo-vga32-comparison.md), filed 2026-12-31): `PIZERO-412`
+  (keyboard as joystick) and `414` (CoCo 3 composite colors) wait on nothing; `409` (512 KB CoCo 3)
+  waits on `282`; `410` (6309), `411` (hard disks), `413` (DriveWire over USB-C), `415` (speech, after `249`).
+
 ## Dependency notes
 
 - **CoCo 3**: `PIZERO-129` → `130` → `131` → `133` → `213` → `218` → `219` →
