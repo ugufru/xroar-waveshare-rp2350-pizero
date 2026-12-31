@@ -15,6 +15,7 @@
 #include "../lib/coco_machine/src/basic_words.h"
 
 struct txtc;
+#define TXTC_UNLOAD 0xDB            // and UNLOAD
 #define TXTC_TO    0xA5             // the word TO, as BASIC stores it
 #define TXTC_PAUSE 900              // between parts: about half a frame
 // Do it. arg is NULL when none was given. Leave a line for the screen, ending
@@ -25,10 +26,11 @@ struct txtc;
 //   TXTC_MORE  only part is done; call the same function again
 //   TXTC_LOADM the ROM does LOADM and EXEC with the same argument
 //   TXTC_LINE  there is a new line at BASIC_LINBUF: go on with that
+//   TXTC_JUMP  the function set c->pc: the ROM goes on there
 //   TXTC_PRINT print reply, then call the same function again
 //   TXTC_KEY   the same, but wait for a key first and take reply off the
 //              screen again; BREAK ends the command
-enum { TXTC_ROM = 0x100, TXTC_ASK, TXTC_MORE, TXTC_LOADM, TXTC_LINE, TXTC_PRINT, TXTC_KEY };
+enum { TXTC_ROM = 0x100, TXTC_ASK, TXTC_MORE, TXTC_LOADM, TXTC_LINE, TXTC_PRINT, TXTC_KEY, TXTC_JUMP };
 typedef int (*txtc_fn)(struct basic_ctx *c, const char *arg, const char *to, char *reply, size_t n);
 
 struct txtc {
@@ -36,6 +38,8 @@ struct txtc {
     uint16_t at, args;              // where the statement begins, and its argument
     bool tail;                      // more may follow the string: the ROM will read it
     bool given, asking, again, rom, key;
+    bool drive, unload;             // drive: a number and a comma come first, then a string or UNLOAD
+    uint8_t num;                    // the number
     bool two, given2;               // two: there may be a TO and a second one, a string or a drive
     uint8_t step;
     uint16_t wait;                  // then pause this long (BASIC_R_DELAY), before the next statement
@@ -53,7 +57,7 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
     case 0:
         t->args = basic_peek16(c, BASIC_CHARAD);
         if (basic_at_end(c)) { t->step = 3; break; }
-        t->step = 1;
+        t->step = t->drive ? 10 : 1;
         basic_call(c, BASIC_R_EVAL);
         return true;
     case 1:
@@ -94,6 +98,7 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
         if (!t->tail && !basic_at_end(c)) { basic_error(c, BASIC_E_SN); return false; }
         int e = t->run(c, t->given ? t->arg : NULL, t->given2 ? t->to : NULL, t->out, sizeof t->out);
         if (e == TXTC_ROM) { t->rom = true; basic_to_rom(c, t->at); return false; }
+        if (e == TXTC_JUMP) return false;
         if (e == TXTC_LINE) { basic_to_rom(c, BASIC_LINBUF); return false; }
         if (e == TXTC_LOADM) {
             c->poke(BASIC_CHARAD, (uint8_t)(t->args >> 8));
@@ -118,6 +123,26 @@ static inline bool txtc_step(struct txtc *t, struct basic_ctx *c) {
         t->step = 4;
         if (yes) { t->run = t->yes; t->again = true; }
         break;
+    }
+    case 10:
+        if (c->peek(BASIC_VALTYP)) { basic_error(c, 0x18); return false; }     // ?TM
+        t->step = 11;
+        basic_call(c, BASIC_R_BYTE);
+        return true;
+    case 11: {
+        if (c->b > 3) { basic_error(c, BASIC_E_DN); return false; }
+        t->num = c->b;
+        uint16_t p = basic_peek16(c, BASIC_CHARAD);
+        if (c->peek(p) != ',') { basic_error(c, BASIC_E_SN); return false; }
+        do p++; while (c->peek(p) == ' ');
+        t->unload = c->peek(p) == TXTC_UNLOAD;
+        if (t->unload) do p++; while (c->peek(p) == ' ');
+        c->poke(BASIC_CHARAD, (uint8_t)(p >> 8));
+        c->poke(BASIC_CHARAD + 1, (uint8_t)p);
+        if (t->unload) { t->step = 3; break; }
+        t->step = 1;
+        basic_call(c, BASIC_R_EVAL);
+        return true;
     }
     case 9: {
         bool stop = c->a == 3;                      // BREAK

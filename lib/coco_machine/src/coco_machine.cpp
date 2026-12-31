@@ -2709,6 +2709,10 @@ extern "C" void coco_machine_cold_reset(void) {
 // them again, as at boot.
 extern "C" void coco_machine_shutdown(void) {
     if (!g_m.cpu) return;
+#ifdef COCO3_PORT_JOBS
+    // PIZERO-392: core 1 may still be drawing the old picture's lines.
+    for (uint32_t t0 = timer_hw->timerawl; g_c3job_tail != g_c3job_head && timer_hw->timerawl - t0 < 20000;) tight_loop_contents();
+#endif
     commands_forget();                           // PIZERO-349
     coco_machine_release_all_keys();
 #ifdef GIME_TIMER
@@ -2741,6 +2745,40 @@ extern "C" void coco_machine_shutdown(void) {
     ayb_reset(&g_ayb);
     acia_init(&g_acia);
     g_cart_line = true;
+    // PIZERO-392: what is kept outside the machine, back to power-on too.
+    coco_machine_palette_reset();
+    g_orch_raw[0] = g_orch_raw[1] = 0;
+    orch_levels();
+    g_dac6 = 0;
+    g_line_mv = g_dac_level = 0;
+    g_probe.armed = false;
+    g_held = false;
+}
+
+// PIZERO-392: one number for everything a program can change, so that a cold
+// start can be compared with power-on: it is logged at both.
+static uint32_t hash_more(uint32_t h, const void *p, size_t n) {
+    for (const uint8_t *b = (const uint8_t *)p; n--; b++) { h ^= *b; h *= 16777619u; }
+    return h;
+}
+extern "C" uint32_t coco_machine_state_hash(void) {
+    if (!g_m.cpu) return 0;
+    uint32_t h = hash_more(2166136261u, g_m.ram, 64 * 1024);
+#ifdef COCO3
+    if (g_c3) h = hash_more(h, g_c3bus.ram_hi, 64 * 1024);
+    else h = hash_more(h, g_m.vdg_buffer, COCO_VDG_BUF_BYTES);
+#endif
+    const struct MC6821 *pia[2] = { g_m.pia0, g_m.pia1 };
+    for (const struct MC6821 *p : pia) {
+        const uint8_t r[6] = { p->a.control_register, p->a.direction_register, p->a.output_register,
+                               p->b.control_register, p->b.direction_register, p->b.output_register };
+        h = hash_more(h, r, sizeof r);
+    }
+    const uint32_t v[] = { g_m.sam_ty, g_m.sam_f, g_m.sam_v, g_m.sam_r, g_m.fdc_status, g_m.fdc_track, g_m.fdc_sector,
+                           g_m.fdc_data, g_m.fdc_command, g_m.fdc_latch, g_m.fdc_drive, g_m.fdc_busy, g_m.fdc_intrq,
+                           (uint32_t)g_dac_level, (uint32_t)g_orch_l, (uint32_t)g_orch_d, g_cart_line };
+    h = hash_more(h, v, sizeof v);
+    return hash_more(h, coco_machine_palette(), COCO_PAL_COUNT * sizeof(uint16_t));
 }
 
 extern "C" const uint8_t *coco_machine_get_vdg_buffer(void) {

@@ -75,7 +75,7 @@ Not everything is intercepted. This is all of it:
 | Command | In a folder | Inside a `.DSK` |
 |---|---|---|
 | `DIR` | Ours | Ours |
-| `RUN"X"` | We decide what X is; the ROM loads it, through our routines | We decide; the ROM does it |
+| `RUN"X"` | We decide what X is; the ROM loads it, through our routines | We decide; the ROM does it. A cartridge is ours |
 | `KILL` `RENAME` | Ours | The ROM's |
 | `COPY` | Ours | The ROM's from name to name; ours with `*`, with only a drive after `TO`, or if either side is a folder |
 | `LOAD` `MERGE` `LOADM` `SAVE` `SAVEM` | The ROM's, through our routines | The ROM's; ours underneath for a path such as `"/COCO/X"` |
@@ -84,9 +84,10 @@ Not everything is intercepted. This is all of it:
 | `FREE` | Not taken over: the room left on the made-up floppy, not on the card (PIZERO-360) | The ROM's |
 | `DSKI$` | Not taken over: the made-up floppy's sector | The ROM's |
 | `DSKO$` `DSKINI`, and `BACKUP` to it | Not taken over: should be refused, as any sector write is; not yet tried one by one (PIZERO-361) | The ROM's |
-| `DRIVE` `FILES` `FIELD` `LSET` `RSET` `VERIFY` `UNLOAD` `DOS` | Not taken over | The ROM's |
+| `DRIVE 1,"X"`, `DRIVE 1,UNLOAD`, `DRIVE` alone | Ours | Ours |
+| `DRIVE 1` `FILES` `FIELD` `LSET` `RSET` `VERIFY` `UNLOAD` `DOS` | Not taken over | The ROM's |
 
-Ours alone: `CD`, `MKDIR`, `RMDIR`, `RUNM`, `INFO`, `RESTART`, and `EDIT` with a name.
+Ours alone: `CD`, `MKDIR`, `RMDIR`, `INFO`, `RESTART`, `EDIT` with a name, and `SAVE` without one (the ROM still does the saving). `NEW` and `CLOAD` are noticed, for `SAVE`, and left to the ROM.
 
 ## What that means
 

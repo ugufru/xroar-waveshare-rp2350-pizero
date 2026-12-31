@@ -28,6 +28,7 @@ _Bool coco_machine_init(const uint8_t *rom, size_t rom_len);
  * can build the other one in place. Settings held here are kept; the
  * cartridge and the disk callbacks must be installed again. */
 void coco_machine_shutdown(void);
+uint32_t coco_machine_state_hash(void);      // PIZERO-392: to compare a cold start with power-on
 
 /* PIZERO-319: on a CoCo 2 (in a build that can be either machine), the part
  * of the kept 64 KB block the VDG buffer does not use, for a bank-switched

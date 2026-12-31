@@ -380,13 +380,13 @@ Suggestions, not decisions.
 
 - **`DIR` (PIZERO-359).** MJK-DOS had sorting, a stop at each screenful and totals
   in 1989, and Extended ADOS-3 had dates. Worth adding: `DIR "*.BIN"`.
-- **Filling a drive (PIZERO-367)** will use the SDC's spelling, not a new word:
+- **Filling a drive (PIZERO-367)** uses the SDC's spelling, not a new word:
   `DRIVE 1,"BACH.DSK"`, `DRIVE 1,UNLOAD`, and `DRIVE` alone to list all four.
 - **`CD` (PIZERO-365).** The same goes for `DIR = "GAMES"`, SDC-DOS's way.
 - **`MKDIR`, `RMDIR` (PIZERO-366).** Only DOSPlus has these, so no CoCo habit to
   match.
-- **`RUNM`, no ticket.** The most copied command of all. With `COPY"X" TO 1` it is
-  what an owner of any of these systems will miss first.
+- **`RUNM` and `RUNP`: not adopted.** `RUN"X"` runs anything, and `RUN"X.BIN"` or
+  `RUN"X.CCC"` picks one, so there are no variants of `RUN` to learn.
 - **`COPY` and `KILL` (PIZERO-358, 356).** ADOS's letters after a comma (`,A` ask,
   `,R` replace) are the tidiest wildcard options.
 - **Accepting SDC-DOS's forms means programs written for it have a chance of

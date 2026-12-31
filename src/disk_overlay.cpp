@@ -124,7 +124,7 @@ static int drive_holding(const char *path) {
     return -1;
 }
 
-// "0 NAME.DSK", "2 /coco/basic/", with LOCK at the right when read-only.
+// "0 /coco/dsk/NAME.DSK", "2 /coco/basic/", with LOCK at the right when read-only.
 static void draw_drives(void) {
     for (int d = 0; d < OVL_NDRIVE; d++) {
         char line[CARD_COLS + 1], name[CARD_COLS + 1];
@@ -136,7 +136,7 @@ static void draw_drives(void) {
             brw_fit(p, name, width - 1);
             size_t l = strlen(name);
             if (l && name[l - 1] != '/') strcpy(name + l, "/");
-        } else snprintf(name, (size_t)width + 1, "%s", brw_leaf(p));
+        } else brw_fit(p, name, width);           // user, 2026-12-30: the path too, as for a folder
         snprintf(line, sizeof line, "%d %-*s%s", d, width, name, lock ? " LOCK" : "");
         coco_boot_card_text(0, 2 + d, line);
         if (d == g_ovk.sel) coco_boot_card_invert_row(2 + d);
@@ -169,7 +169,7 @@ static void draw_confirm(void) {
     char line[CARD_COLS + 1], name[CARD_COLS + 1];
     const char *p = coco_boot_drive_path(0);
     coco_boot_card_center(4, OVL_REBOOT_ASK);
-    brw_fit(!p ? "(EMPTY)" : coco_boot_drive_is_dir(0) ? p : brw_leaf(p), name, CARD_COLS - 9);
+    brw_fit(p ? p : "(EMPTY)", name, CARD_COLS - 9);
     snprintf(line, sizeof line, "DRIVE 0: %s", name);
     coco_boot_card_center(6, line);
     coco_boot_card_text(8, 9, OVL_REBOOT_YES);

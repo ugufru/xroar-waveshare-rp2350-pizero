@@ -27,6 +27,8 @@
 #include "../../src/folder_command.h"
 #include "../../src/info_command.h"
 #include "../../src/run_command.h"
+#include "../../src/drive_command.h"
+#include "../../src/save_command.h"
 #include "c3host.h"
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
@@ -814,6 +816,11 @@ static void test_basic_commands(void) {
     bc_check("RESTART", "5,0,;", "<5 >");                  // PIZERO-374; only recognised here
     bc_check("IF 1=1 THEN RESTART", "5,0,;", "<5 >");
     bc_check("RESTART=7:PRINT RESTART", "", " 7");
+    // PIZERO-392: after graphics, and at the end of a longer line.
+    bc_check("PMODE4,1:SCREEN1,1:PCLS5:FORI=1TO300:NEXT:RESTART", "5,0,;", "<5 >");
+    bc_check("PMODE4,1:SCREEN1,1:PCLS5:POKE&HFF23,0:FORI=1TO300:NEXT:RESTART", "5,0,;", "<5 >");
+    bc_check("PALETTE0,63:PMODE4,1:SCREEN1,1:PCLS5:FORI=1TO300:NEXT:RESTART", "5,0,;", "<5 >");
+    bc_check("A=1:A=1:A=1:A=1:A=1:A=1:A=1:PMODE4,1:SCREEN1,1:PCLS5:FORI=1TO200:NEXT:RESTART", "5,0,;", "<5 >");
     bc_check("RESTORE", "", "OK");
     type("NEW\n10 RESTART\n");
     bc_check("RUN", "5,0,;", "<5 >");
@@ -1140,8 +1147,9 @@ static bool ld_finish(void *f, bool keep) {
     return true;
 }
 static bool ld_writing(void *f, const char *p) { return !strcasecmp(((struct ld_out *)f)->path, p); }
+static const char *in_path(unsigned d);
 static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_is_folder, ld_first }, ld_open, ld_read, ld_close,
-    ld_locked, ld_create, ld_write, ld_finish, ld_writing };
+    ld_locked, ld_create, ld_write, ld_finish, ld_writing, in_path };
 static bool ld_routine(struct basic_ctx *c) { return decbs_routine(&g_ld, c); }
 // PIZERO-356: KILL's steps. Names in g_kf are what a folder holds.
 static char g_kf[12][16];
@@ -1206,7 +1214,10 @@ static int k_rmdir(struct basic_ctx *c, const char *a, const char *, char *r, si
 // PIZERO-369: the real RUN. Any .DSK is g_img.
 static char g_cd[96];
 static int k_cd(struct basic_ctx *, unsigned d, const char *p) { snprintf(g_cd, sizeof g_cd, "%u %s", d, p); g_ld_here = NULL; return 0; }
-static const struct run_env k_run = { &k_env, k_cd };
+static char g_cart[96];
+static bool k_cart(const char *p, char *why, size_t n) { if (strstr(p, "BAD")) { snprintf(why, n, "NOT A CARTRIDGE IMAGE"); return false; } snprintf(g_cart, sizeof g_cart, "%s", p); return true; }
+static const struct run_env k_run = { &k_env, k_cd, k_cart };
+
 static int k_runit(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return run_run(&k_run, c, a, r, n); }
 
 // PIZERO-385: the real INFO.
@@ -1227,15 +1238,25 @@ static struct info g_in;
 static int k_info(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return info_run(&g_in, c, true, a, r, n); }
 
 static struct txtc g_kt;
+// PIZERO-367: the real DRIVE. What it puts in drives 1 to 3 is only noted.
+static char g_dv[4][96];
+static unsigned g_dvn;
+static const char *dv_path(unsigned d) { return d ? (g_dv[d][0] ? g_dv[d] : NULL) : in_path(0); }
+static bool dv_locked(unsigned d) { return d == 2; }
+static int dv_put(struct basic_ctx *, unsigned d, const char *p) { snprintf(g_dv[d], sizeof g_dv[d], "%s", p ? p : ""); return 0; }
+static const struct drive_env k_denv = { &k_ld, dv_path, dv_locked, dv_put };
+static int k_drive(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return drive_run(&k_denv, c, &g_kt, a, &g_dvn, r, n); }
+static bool g_svs;
+static int k_save(struct basic_ctx *c, const char *, const char *, char *r, size_t n) { return save_run(&g_ld, c, &g_svs, r, n); }
 static int k_start(int id, struct basic_ctx *c) {
     if (g_krom) { g_krom = false; g_kwas++; return BASIC_LEAVE; }
-    if (id == 6) {
-        int r = run_start(c);
-        if (r == TXTC_LOADM) { basic_loadm_exec(c); return BASIC_ERROR; }
-        if (r) return BASIC_LEAVE;
-    }
-    txtc_begin(&g_kt, id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : id == 5 ? k_rmdir : id == 7 ? k_info : k_runit); g_kt.yes = id == 3 ? k_copy : k_yes;
-    g_kt.two = id == 2 || id == 3; g_kt.tail = id == 6;
+    if (id == 6 && !run_is_ours(c)) return BASIC_LEAVE;
+    if (id == 8 && !drive_is_ours(c)) return BASIC_LEAVE;
+    if (id >= 10) { save_forget(&g_ld, c, id == 11); return BASIC_LEAVE; }
+    if (id == 9 && !save_is_ours(c)) return BASIC_LEAVE;
+    g_svs = false;
+    txtc_begin(&g_kt, id == 9 ? k_save : id == 8 ? k_drive : id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : id == 5 ? k_rmdir : id == 7 ? k_info : k_runit); g_kt.yes = id == 3 ? k_copy : k_yes;
+    g_kt.two = id == 2 || id == 3; g_kt.tail = id == 6; g_kt.drive = id == 8; g_dvn = 0;
     g_fo_card = k_ld; g_fo_card.names.is_folder = fo_is_folder;
     memset(&g_cp, 0, sizeof g_cp); g_cp.env = &k_env;
     memset(&g_in, 0, sizeof g_in); g_in.env = &k_ienv;
@@ -1244,8 +1265,8 @@ static int k_start(int id, struct basic_ctx *c) {
 }
 static bool k_step(struct basic_ctx *c) { bool on = txtc_step(&g_kt, c); if (!on) g_krom = g_kt.rom; return on; }
 static void k_cancel(void) { copy_abort(&g_cp); info_end(&g_in); }
-static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 }, { "\x8E", 6 }, { "INFO", 7 } };
-static const struct basic_commands k_ldc = { k_kwords, 7, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
+static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 }, { "\x8E", 6 }, { "INFO", 7 }, { "\xCF", 8 }, { "\xD8", 9 }, { "\x96", 10 }, { "\x97", 11 } };
+static const struct basic_commands k_ldc = { k_kwords, 11, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
 static void ld_landed(void) {
     struct c3_regs r;
     c3_regs(&r);
@@ -1505,6 +1526,40 @@ static void test_folder_files(void) {
     ld_do("INFO\"GAMES\"", "FOLDER   2 FILES, 0 FOLDERS", 60);
     ld_do("INFO\"\"", "FOLDER   2 FILES", 60);
     ld_do("INFO\":2\"", "DRIVE 2 IS EMPTY", 60);
+    // PIZERO-367: DRIVE.
+    int nm = g_nmem;
+    mem_add("0:/coco/dsk/Bach0.dsk", dsk, sizeof dsk);
+    mem_add("0:/coco/disk2.dsk", dsk, sizeof dsk);
+    ld_do("DRIVE 1,\"BACH0\":PRINT\"NEXT\"", "NEXT", 60);      TEST_ASSERT_EQUAL_STRING("0:/coco/dsk/BACH0.DSK", g_dv[1]);
+    ld_do("DRIVE 1+1, \"DISK2.DSK\"", "OK", 60);              TEST_ASSERT_EQUAL_STRING("0:/coco/DISK2.DSK", g_dv[2]);
+    ld_do("A$=\"/COCO/GAMES\":DRIVE 3,A$", "OK", 60);          TEST_ASSERT_EQUAL_STRING("0:/COCO/GAMES", g_dv[3]);
+    ld_do("DRIVE", "3: /COCO/GAMES", 60);
+    SEES("0: /COCO"); SEES("1: /COCO/DSK/BACH0.DSK"); SEES("2: /COCO/DISK2.DSK (LOCKED)"); SEES_NOT("YOU ARE");
+    ld_do("DRIVE 3 , UNLOAD:PRINT\"NEXT\"", "NEXT", 60);       TEST_ASSERT_EQUAL_STRING("", g_dv[3]);
+    ld_do("DRIVE 1:PRINT PEEK(&H95A)", " 1", 60);              // the ROM's
+    ld_do("DRIVE", "YOU ARE IN DRIVE 1", 60);                 SEES("3: EMPTY");
+    ld_do("DRIVE 0:PRINT PEEK(&H95A),2", " 0", 60);
+    ld_do("DRIVE 1,\"B*\"", "OK", 60);                        TEST_ASSERT_EQUAL_STRING("0:/coco/dsk/Bach0.dsk", g_dv[1]);
+    ld_do("DRIVE 1,\"NOPE\"", "?NE ERROR", 60);               ld_do("DRIVE 1,\"HELLO\"", "?NE ERROR", 60);
+    ld_do("DRIVE 1,\"\"", "?FN ERROR", 60);                   ld_do("DRIVE 4,\"DISK2\"", "?DN ERROR", 60);
+    ld_do("DRIVE 4", "?DN ERROR", 60);                        ld_do("DRIVE 1,5", "?TM ERROR", 60);
+    ld_do("DRIVE \"A\",\"B\"", "?TM ERROR", 60);              ld_do("DRIVE 1,UNLOAD X", "?SN ERROR", 60);
+    // PIZERO-387: cartridges, and which of several a pattern means.
+    mem_add("0:/coco/cart/Daggorath.ccc", dsk, 8192);
+    mem_add("0:/coco/cart/hello.ccc", dsk, 8192);
+    mem_add("0:/coco/pong.ccc", dsk, 4096);
+    mem_add("0:/coco/BAD.ccc", dsk, 5);
+    mem_add("0:/coco/qa.ccc", dsk, 4096); mem_add("0:/coco/qb.bas", bas, sizeof bas);
+    ld_do("RUN\"DAGGORATH\"", "OK", 60);                     TEST_ASSERT_EQUAL_STRING("0:/coco/cart/DAGGORATH.CCC", g_cart);
+    ld_do("RUN\"PONG\"", "OK", 60);                          TEST_ASSERT_EQUAL_STRING("0:/coco/PONG.CCC", g_cart);
+    ld_do("RUN\"DAG*\"", "OK", 60);                          TEST_ASSERT_EQUAL_STRING("0:/coco/cart/Daggorath.ccc", g_cart);
+    ld_do("RUN\"/COCO/PONG.CCC\"", "OK", 60);               TEST_ASSERT_EQUAL_STRING("0:/COCO/PONG.CCC", g_cart);
+    ld_do("RUN\"HELLO.CCC\"", "OK", 60);                       TEST_ASSERT_EQUAL_STRING("0:/coco/cart/HELLO.CCC", g_cart);
+    g_cart[0] = 0;
+    ld_do("RUN\"HELLO\"", "TOKENS", 60);                     ld_do("RUN\"Q*\"", "TOKENS", 60);
+    TEST_ASSERT_EQUAL_STRING("", g_cart);
+    ld_do("RUN\"BAD\"", "NOT A CARTRIDGE IMAGE", 60);
+    g_nmem = nm;
     ld_do("INFO\"NOPE\"", "?NE ERROR", 60);
     ld_do("INFO 5", "?TM ERROR", 60);
     ld_do("INFO\"HELLO\"X", "?SN ERROR", 60);
@@ -1594,15 +1649,15 @@ static void test_folder_files(void) {
     type("NEW\nCLEAR200,&H3FFF:POKE&H4100,0\n"); run_fields(20);
     ld_do("RUN\"ML\":PRINT\"BACK\"PEEK(&H4100)", "BACK 1", 60);
     ld_do("RUN\"ML.BIN\":PRINT\"BACK\"PEEK(&H4100)", "BACK 2", 60);
-    ld_do("RUNM\"BOTH\":PRINT\"BACK\"PEEK(&H4100)", "BACK 3", 60);
+    ld_do("RUN\"BOTH.BIN\":PRINT\"BACK\"PEEK(&H4100)", "BACK 3", 60);
     ld_do("RUN\"ODD\":PRINT\"BACK\"PEEK(&H4100)", "BACK 4", 60);
     ld_do("RUN\"ML*\":PRINT\"BACK\"PEEK(&H4100)", "BACK 5", 60);
-    ld_do("RUNM\"ML\",&H1000:PRINT\"BACK\"PEEK(&H5000)PEEK(&H4100)", "BACK 124  6", 60);
+    ld_do("RUN\"ML.BIN\",&H1000:PRINT\"BACK\"PEEK(&H5000)PEEK(&H4100)", "BACK 124  6", 60);
     ld_do("RUN\"BOTH\"", "FROM BASIC", 60);
-    type("NEW\n10 A$=\"KEPT\":RUNM\"ML\":PRINT A$PEEK(&H4100)\n");
+    type("NEW\n10 A$=\"KEPT\":RUN\"ML\":PRINT A$PEEK(&H4100)\n");
     ld_do("RUN", "KEPT 7", 60);                                // plain RUN is the ROM's
     ld_do("RUN 10", "KEPT 8", 60);
-    ld_do("RUN\"NOPE\"", "?NE ERROR", 60); ld_do("RUNM\"NOPE\"", "?NE ERROR", 60);
+    ld_do("RUN\"NOPE\"", "?NE ERROR", 60); ld_do("RUNM\"ML\"", "?UL ERROR", 60);
     ld_do("RUN\"BIG.DAT\"", "ERROR", 60);
     ld_do("RUN\"DISK\"", "ONDISK", 300);                       // X.DSK, and D.BAS is first in it
     TEST_ASSERT_EQUAL_STRING("0 /coco/DISK.DSK", g_cd); TEST_ASSERT_NULL(g_ld_here);
@@ -1613,12 +1668,62 @@ static void test_folder_files(void) {
     ld_do("RUN\"GO.BIN\":PRINT\"BACK\"PEEK(&H4100)", "BACK 10", 200);
     ld_do("RUN\"D\"", "ONDISK", 200);
     ld_do("RUN\"NOPE\"", "?NE ERROR", 200);
+    ld_do("RUN\"D*\"", "ONDISK", 200);                       // PIZERO-387: patterns in a disk
+    ld_do("RUN\"G?\"", "OK", 200);  ld_do("PRINT\"BACK\"PEEK(&H4100)", "BACK 11", 60);
+    ld_do("RUN\"NO*\"", "ERROR", 200);
+    mem_add("0:/coco/cart/zap.ccc", bin, 8192 < sizeof bin ? 8192 : 4096);
+    ld_do("RUN\"ZAP\"", "OK", 200);                          TEST_ASSERT_EQUAL_STRING("0:/coco/cart/ZAP.CCC", g_cart);
+    g_nmem--;
     g_ld_here = "0:/coco";
     type("NEW\n10 PRINT\"CHAIN\":RUN\"/COCO/DISK.DSK\"\n");
     ld_do("RUN", "ONDISK", 300); SEES("CHAIN");
     memset(g_img + (17 * 18 + 2) * 256, 0xFF, 9 * 256);         // an empty disk
     g_ld_here = "0:/coco";
     ld_do("RUN\"DISK\"", "NO PROGRAM TO RUN", 200);
+    // PIZERO-389: SAVE by itself. In a folder:
+    g_ld_here = "0:/coco";
+    mem_add("0:/coco/Mine.bas", game, sizeof game - 1);
+    mem_add("0:/coco/BROKEN.BAS", "10 PRINT\"A\"\r\rNONSENSE)(\r20 END\r", 31);
+    type("NEW\n");
+    ld_do("SAVE", "NO NAME YET", 60);  ld_do("SAVE:PRINT\"NEXT\"", "NEXT", 60);
+    type("10 PRINT\"ONE\"\n");
+    ld_do("SAVE\"SV\"", "OK", 100);   type("10 PRINT\"TWO\"\n");
+    g_ld_here = "0:/coco/bin";                                  // from somewhere else
+    ld_do("SAVE:PRINT\"NEXT\"", "NEXT", 100); SEES("SAVING /COCO/SV.BAS");
+    ld_do("RUN\"/COCO/SV\"", "TWO", 100);
+    g_ld_here = "0:/coco";
+    type("NEW\n10 PRINT\"ONE\"\n");  ld_do("SAVE\"ZZQ\"", "OK", 100);
+    type("20 PRINT\"A LONGER PROGRAM\"\n"); ld_do("SAVE", "OK", 100);  TEST_ASSERT_EQUAL_UINT32(40, ld_at("0:/coco/ZZQ.BAS")->size);
+    ld_do("LOAD\"/COCO/ZZQ\"", "OK", 100); type("30 PRINT\"THREE\"\n");
+    ld_do("SAVE", "OK", 100);                                   TEST_ASSERT_EQUAL_UINT32(53, ld_at("0:/coco/ZZQ.BAS")->size);
+    ld_do("LOAD\"MINE\"", "OK", 100); type("10 PRINT\"CHANGED\"\n");       // text stays text
+    ld_do("LOAD\"NOPE\"", "?NE ERROR", 60);                      // which changes nothing
+    ld_do("LOAD\"ML.BIN\"", "?FM ERROR", 60);
+    ld_do("LOADM\"BOTH\"", "OK", 60);  ld_do("OPEN\"O\",#1,\"DATA9\":PRINT#1,1:CLOSE", "OK", 60);
+    ld_do("MERGE\"BOTH\"", "OK", 100); type("10 PRINT\"CHANGED\"\n");
+    ld_do("SAVE", "SAVING /COCO/MINE.BAS", 100);
+    { const struct memfile *m = ld_at("0:/coco/Mine.bas"); TEST_ASSERT_NOT_NULL(m); TEST_ASSERT_NOT_EQUAL(0xFF, m->data[0]); }
+    ld_do("RUN\"MINE\"", "CHANGED", 100);
+    ld_do("NEW", "OK", 60);            type("10 PRINT\"OTHER\"\n");
+    ld_do("SAVE", "NO NAME YET", 60);
+    type("20 SAVE:PRINT\"ON\"\n");     ld_do("RUN", "?FN ERROR IN 20", 60);
+    ld_do("SAVE\"SV\"", "OK", 100);    ld_do("RUN", "ON", 200); SEES_NOT("SAVING");
+    ld_do("LOAD\"BROKEN\"", "ERROR", 100); ld_do("SAVE", "NO NAME YET", 60);
+    g_ld_lock = true;  ld_do("SAVE\"SV\"", "?WP ERROR", 100); g_ld_lock = false;
+    ld_do("SAVE", "NO NAME YET", 60);                          // it never opened
+    // and in a disk
+    g_ld_here = NULL;
+    type("NEW\n10 PRINT\"THREE\"\n");
+    ld_do("SAVE\"DD\"", "OK", 300);    type("10 PRINT\"FOUR\"\n");
+    ld_do("SAVE:PRINT\"NEXT\"", "NEXT", 300); SEES("SAVING DD.BAS IN /COCO/WORK.DSK");
+    ld_do("RUN\"DD\"", "FOUR", 300);   type("10 PRINT\"FIVE\"\n");
+    ld_do("LOAD\"NOPE\"", "?NE ERROR", 200);
+    g_ld_here = "0:/coco";
+    ld_do("SAVE", "WORK.DSK IS NOT IN A DRIVE", 60);
+    g_ld_here = NULL;
+    ld_do("SAVE", "SAVING DD.BAS", 300); ld_do("RUN\"DD\"", "FIVE", 300);
+    ld_do("SAVE\"TX\",A", "OK", 300);  type("10 PRINT\"SIX\"\n");
+    ld_do("SAVE", "SAVING TX.BAS IN /COCO/WORK.DSK", 300); ld_do("LOAD\"TX\"", "OK", 300); ld_do("PRINT PEEK(&H958)", " 255", 60); ld_do("RUN", "SIX", 60);
     TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
     c3_set_traps(0, NULL);
 }

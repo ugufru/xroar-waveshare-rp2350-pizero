@@ -2104,7 +2104,7 @@ static bool ff_finish(void *f, bool keep) {
 static bool ff_writing(void *f, const char *path) { return !strcasecmp(((struct ff_out *)f)->path, path); }
 
 const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_is_folder, ff_first }, ff_open, ff_read, ff_close,
-    ff_locked, ff_create, ff_write, ff_finish, ff_writing };
+    ff_locked, ff_create, ff_write, ff_finish, ff_writing, coco_boot_drive_path };
 
 // ---- COPY and RENAME (PIZERO-357, 358, copy_command.h) ----
 
@@ -2271,6 +2271,21 @@ extern "C" int coco_boot_cd(unsigned drive, const char *arg) {
     }
     free(w);
     return e;
+}
+
+// PIZERO-367: DRIVE n,UNLOAD. As CD, it leaves F12's choice to come back to.
+extern "C" void coco_boot_unload(unsigned drive) {
+    const char *here = coco_boot_drive_path(drive);
+    if (!here) return;
+    if (!g_drive_home[drive]) {
+        char *h = (char *)malloc(strlen(here) + 2);
+        if (!h) return;
+        h[0] = g_dsk_wp(drive) ? 'R' : ' ';
+        strcpy(h + 1, here);
+        g_drive_home[drive] = h;
+    }
+    eject_quiet(drive);
+    if (!g_drive_home[drive][1]) home_forget(drive);        // F12 has it empty too
 }
 
 // ---- DIR's names (PIZERO-359, dir_command.h): the folder or disk in a drive ----

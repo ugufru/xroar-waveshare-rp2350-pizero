@@ -5,7 +5,7 @@ changing a ROM. A working reference: add what you learn, and say how you know.
 
 **Status, 2026-12-30:** in the product build and run on the board as both
 machines: RESTART, DIR, CD, EDIT, KILL, RENAME, COPY, MKDIR, RMDIR, INFO and RUN
-(`basic_commands` in settings.txt turns them off). `DRIVE 1,"X.DSK"` is not built (PIZERO-367).
+(`basic_commands` in settings.txt turns them off).
 What the commands do is in [`commands.md`](commands.md); the whole picture,
 with what is and is not intercepted, is in [`virtual-disks.md`](virtual-disks.md).
 Host tests with the real `coco3.rom` and `disk11.rom`: `test_basic_commands`,
@@ -181,7 +181,32 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
   `$02DC`, three zeros after them, and go through `basic_to_rom`. The three zeros
   end the line and the program, so it is only for a command that does not return
   to the old line **[T]**.
-- `RUNM` is stored as the RUN token, then the letter M **[T]**.
+- **A pattern in a disk (PIZERO-387).** The ROM takes none, so `run_disk_wild` finds the
+  name and gives BASIC a new line with it, `TXTC_LINE`. In a program that line would lose
+  the rest of the program, so machine code found by a pattern inside a disk gives
+  `?FN ERROR` there; `RUN"NAME"` in full works **[T]**.
+- **A cartridge** goes through `overlay_launch_request`, as F10 does; BASIC is held until
+  the restart.
+
+## SAVE by itself (PIZERO-389)
+
+`src/save_command.h`; the name is kept by `decb_steps.h` (`struct decbs_last`).
+
+- **Which file.** At the open trap, `$C492`, the return address on the stack tells who is
+  opening: `$CA6E` LOAD or RUN (or MERGE, which has set `$095E`), `$CA14` SAVE, `$CA00`
+  SAVE as text **[T]**. The name counts when the file closes, not before, so one that was
+  not found changes nothing. A load that stopped early is told by `$095D` not back at 0
+  (tokens) or by no end of file at 23,X (text) **[T]**.
+- **Entering SAVE part way in** (`TXTC_JUMP`). `$C9E8` is SAVE just after its name is
+  parsed, `$C9FE` the same for text, with `$0957` 0 and `$0958` `$FF`. The text pointer is
+  at the end of the statement, so the rest of the line runs **[T]**.
+
+## DRIVE (PIZERO-367)
+
+`src/drive_command.h`. `drive_is_ours` looks ahead for a comma outside quotes and
+brackets: with none, `DRIVE 1` is given to the ROM untouched **[T]**. The number is
+evaluated before the comma is stepped over (`struct txtc`'s `drive`). `UNLOAD` is a
+token, `$DB`.
 
 ## MKDIR and RMDIR (PIZERO-366)
 

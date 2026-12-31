@@ -57,9 +57,14 @@ struct decbs_card {
     // Finished: give it its name, and close. Or with keep false, forget it.
     bool (*finish)(void *f, bool keep);
     bool (*writing)(void *f, const char *path);     // is that what create was given?
+    const char *(*holds)(unsigned drive);           // the folder or disk image in it, or NULL
 };
 
 struct decbs_file { uint16_t fcb; uint8_t drive; bool out, bad; void *f; uint32_t size, at; };
+
+// The BASIC program last loaded or saved, for SAVE by itself (PIZERO-389):
+// a file on the card, or a disk image and a name in it.
+struct decbs_last { bool set, disk, ascii; char n11[11], path[BRW_PATH_MAX]; };
 
 struct decbs {
     const struct decbs_card *card;
@@ -67,6 +72,8 @@ struct decbs {
     uint8_t drive;
     char name[256], ext[4], stand_in[11];
     struct decbs_file file[DECBS_FILES];
+    struct decbs_last last, next;       // next: open now, and becomes last when it closes
+    uint16_t next_fcb;
 };
 
 // The ROM's bytes at each place, or it is not Disk BASIC 1.1 that is there.
@@ -95,7 +102,7 @@ static inline bool decbs_writing(struct decbs *s, const char *path) {
 }
 static inline void decbs_reset(struct decbs *s) {
     for (auto &f : s->file) if (f.f) decbs_drop(s, &f);
-    s->named = false;
+    s->named = s->last.set = s->next.set = false;
 }
 static inline bool decbs_busy(const struct decbs *s, struct basic_ctx *c, unsigned drive) {
     for (const auto &f : s->file) if (f.f && f.drive == drive && c->peek(f.fcb)) return true;
@@ -164,6 +171,34 @@ static inline void decbs_fcb(struct decbs_file *f, struct basic_ctx *c, uint16_t
     c->s++;                                                 // the mode
 }
 
+// Who opens it: LOAD or RUN, SAVE, or something else. The calls to $C48D are at
+// $CA6C (MERGE too, which sets $095E), $CA12 and, for text, $C9FE.
+static inline void decbs_note(struct decbs *s, struct basic_ctx *c) {
+    uint16_t from = basic_peek16(c, (uint16_t)(c->s + 1));
+    s->next.set = (from == 0xCA6E && !c->peek(0x095E)) || from == 0xCA14 || from == 0xCA00;
+    if (!s->next.set) return;
+    s->next_fcb = c->x;
+    s->next.disk = true;                                    // until a path is found
+    for (int i = 0; i < 11; i++) s->next.n11[i] = (char)c->peek((uint16_t)(0x094C + i));
+    const char *p = s->card->holds ? s->card->holds(c->peek(0x00EB)) : NULL;
+    snprintf(s->next.path, sizeof s->next.path, "%s", p ? p : "");
+}
+static inline void decbs_note_path(struct decbs *s, const char *path) {
+    s->next.disk = false;
+    snprintf(s->next.path, sizeof s->next.path, "%s", path);
+}
+// It closes. A LOAD that stopped part way leaves no program worth that name.
+static inline void decbs_noted(struct decbs *s, struct basic_ctx *c) {
+    if (!s->next.set || c->x != s->next_fcb || !c->peek(c->x)) return;
+    s->next.set = false;
+    s->next.ascii = c->peek(0x0958) != 0;
+    bool in = c->peek(c->x) == 0x10;
+    if (in && !s->next.ascii && c->peek(0x0957)) return;     // ?FM ERROR: the program in memory is untouched
+    if (in && (s->next.ascii ? !c->peek((uint16_t)(c->x + 23)) : c->peek(0x095D) != 0)) { s->last.set = false; return; }
+    s->last = s->next;
+    s->last.set = true;
+}
+
 static inline bool decbs_open(struct decbs *s, struct basic_ctx *c) {
     uint16_t fcb = c->x;
     if (c->peek(fcb)) return false;                         // in use: the ROM's ?AO ERROR
@@ -184,6 +219,7 @@ static inline bool decbs_open(struct decbs *s, struct basic_ctx *c) {
     if (f && mode == 'O') {
         uint8_t e = decbs_create(s, f, here, path, sizeof path);
         if (e) { basic_error(c, e); return true; }
+        decbs_note_path(s, path);
         decbs_fcb(f, c, fcb, s->drive, 0x20);
         basic_done(c);
         return true;
@@ -193,6 +229,7 @@ static inline bool decbs_open(struct decbs *s, struct basic_ctx *c) {
         return true;
     }
     if (decbs_writing(s, path)) { basic_error(c, BASIC_E_AO); return true; }
+    decbs_note_path(s, path);
     f->f = s->card->open(path, &f->size);
     f->out = false;
     if (!f->f) { basic_error(c, BASIC_E_IO); return true; }
@@ -235,7 +272,8 @@ static inline bool decbs_routine(struct decbs *s, struct basic_ctx *c) {
     }
     if (!decbs_rom_at(c)) return false;
     if (c->pc == DECBS_PARSED) return decbs_parsed(s, c);
-    if (c->pc == DECBS_OPEN) return decbs_open(s, c);
+    if (c->pc == DECBS_OPEN) { decbs_note(s, c); return decbs_open(s, c); }
+    if (c->pc == DECBS_CLOSE) decbs_noted(s, c);
     struct decbs_file *f = decbs_of(s, c->x);
     if (!f || c->peek(c->x) != (f->out ? 0x20 : 0x10)) return false;
     if (f->out ? c->pc == DECBS_FILL : c->pc == DECBS_WRITE) return false;

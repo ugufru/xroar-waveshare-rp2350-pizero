@@ -139,8 +139,8 @@ The board starts as the machine `settings.txt` names:
 |---|---|
 | `cocozero` (the default) | A 128 KB CoCo 3 with the extras: the sound chips, the MIDI Pak, auto-repeat. Without `coco3.rom` on the card it runs as a `coco2+`. |
 | `coco2+` | A CoCo 2 with the extras: the sound chips, the MIDI Pak, the CoCo 3 palette and timer, true lower case, auto-repeat. |
-| `coco2` | A stock CoCo 2, as Tandy shipped it: no extras, the original font, no auto-repeat. |
-| `coco3` | A stock 128 KB CoCo 3, no auto-repeat. |
+| `coco2` | A stock CoCo 2, as Tandy shipped it: no extras, the original font, no auto-repeat, plain Tandy BASIC. |
+| `coco3` | A stock 128 KB CoCo 3, no auto-repeat, plain Tandy BASIC. |
 
 Everything each one turns on, side by side: [`docs/machines.md`](docs/machines.md).
 
@@ -200,8 +200,9 @@ command works there, with long names in folders:
 |---|---|
 | `CD"GAMES"` `CD"BACH.DSK"` `CD".."` `CD` | Go into a folder or a disk, come out, say where you are |
 | `DIR` | What is there |
-| `RUN"ZAXXON"` | Run it, whether it is BASIC, machine code or a disk |
-| `LOAD` `LOADM` `SAVE` `SAVEM` `MERGE` `OPEN` | As in Disk BASIC, on ordinary files of any size |
+| `RUN"ZAXXON"` | Run it, whether it is BASIC, machine code, a disk or a cartridge. `RUN"ZAX*"` works too |
+| `DRIVE 1,"BACH"` `DRIVE` | Put a disk or a folder in a drive; list all four |
+| `LOAD` `LOADM` `SAVE` `SAVEM` `MERGE` `OPEN` | As in Disk BASIC, on ordinary files of any size. `SAVE` by itself saves to the same file again |
 | `COPY` `RENAME` `KILL` | In and out of disks too. A file killed in a folder goes to `/coco/trash` |
 | `MKDIR` `RMDIR` | Make a folder, remove an empty one |
 | `INFO` | The machine, its board ID and its SD card; `INFO"X"` gives a file's or folder's size, date and more |

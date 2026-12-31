@@ -4,7 +4,7 @@ Rewritten 2026-12-29 with the user, replacing the "directory drives" proposal
 of 2026-11-01 (PIZERO-288). **This is the design and the reasons for it.** What was
 built is described in [`virtual-disks.md`](virtual-disks.md), and how to use it in
 [`commands.md`](commands.md); where they differ from this, they are right.
-**Still to build** (2026-12-30): record files (PIZERO-355), `DRIVE n,"X"` (367), starting in
+**Still to build** (2026-12-30): record files (PIZERO-355), starting in
 `/coco` (373), Tab (370), `FREE` (360), and trying the sector commands on a folder (361).
 
 ## The idea
@@ -79,8 +79,8 @@ there is nothing new to keep track of, and `LOAD"X"` and `LOAD"X:0"` agree.
 | `DSKINI BACKUP DSKO$` | refused, nothing touched | the ROM's |
 
 **`RUN"X"`** looks for a BASIC program first, so existing programs that chain with
-`RUN` behave the same, then machine code. `RUNM` is accepted too, being the word
-other systems used ([`disk-systems.md`](disk-systems.md)).
+`RUN` behave the same, then machine code, a disk, a cartridge. There is one `RUN` and
+no variants: no `RUNM` or `RUNP`, which other systems had ([`disk-systems.md`](disk-systems.md)).
 
 **Errors are BASIC's own:** `?NE` not found, `?AE` exists, `?WP` locked, `?AO` open.
 
@@ -147,7 +147,7 @@ own file commands no longer go through it.
 5. **PIZERO-352** `SAVE` and **353** `SAVEM`: built, with `OPEN "O"`.
 6. **PIZERO-356** `KILL`, **357** `RENAME`, **358** `COPY`, **366** `MKDIR` and `RMDIR`: built.
 7. **PIZERO-354**, sequential files, built except append; **355**, record files.
-8. **PIZERO-373** start in a folder, **367** `DRIVE n,"X"`, **361** and **360** the leftovers.
+8. **PIZERO-373** start in a folder, **367** `DRIVE n,"X"` (built), **361** and **360** the leftovers.
 
 The card first. A USB drive (PIZERO-78) can use the same design later. OS-9 and the
 Forth kernel are outside it: they reach files through PIZERO-70 to 72.

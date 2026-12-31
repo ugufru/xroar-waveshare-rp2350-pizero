@@ -47,6 +47,17 @@ says how to switch; this page says what each one is.
 Disk BASIC (`disk11.rom`), the four drives, the on-screen lists, the gamepad, screenshots, USB
 audio, the volume keys and autorun are the same on all four.
 
+## A reboot is a cold start
+
+Ctrl-Esc, `RESTART`, and starting something from F9 or F10 throw the whole emulated machine away
+and build a new one, as at power-on and as a change of machine does (`machine_rebuild`,
+`src/main.cpp`, PIZERO-392). The screen buffer is cleared as well, borders included. The drives,
+the cartridge being started and the settings are put back afterwards. The log shows a fingerprint
+of the machine at power-on and at every cold start (`[machine] ... state`): for the same kind of
+machine and the same color settings they are equal, or something survived.
+
+The emulated **reset button** is not this: as on a real CoCo it keeps memory and the program in it.
+
 ## How it works
 
 The machine is only a **starting point** (`settings_profile`, `src/settings.h:139`). The two plus

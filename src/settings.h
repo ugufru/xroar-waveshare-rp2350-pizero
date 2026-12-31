@@ -149,7 +149,7 @@ static inline void settings_profile(struct coco_settings *s, uint8_t machine) {
     s->font = zero ? FONT_6847T2 : FONT_CLASSIC;
     s->lowercase = zero;
     s->key_repeat = zero;
-    s->basic_commands = zero;         // PIZERO-349: a stock BASIC has none
+    s->basic_commands = zero;         // PIZERO-349: a stock BASIC has none (confirmed by the user, PIZERO-390)
     s->sound_all = zero;
     s->joystick_quiet = zero;
     s->orchestra90 = zero;

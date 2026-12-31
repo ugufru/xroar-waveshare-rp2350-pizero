@@ -126,6 +126,8 @@ extern "C" {
 #include "copy_command.h"      // PIZERO-357, 358
 #include "folder_command.h"    // PIZERO-366
 #include "run_command.h"       // PIZERO-369
+#include "drive_command.h"     // PIZERO-367
+#include "save_command.h"      // PIZERO-389
 #include "info_command.h"      // PIZERO-385
 #include "hw_config.h"         // the SD card's own identity, for INFO
 #include "rsdos_file.h"        // PIZERO-380
@@ -1509,6 +1511,7 @@ static bool machine_rebuild(bool coco3) {
     release_big_cart();
     release_small_cart();
     coco_machine_shutdown();
+    memset(g_fb, 0, sizeof g_fb);                  // PIZERO-391: all of the picture, borders too
     Serial.printf("[mem] free heap %d bytes with no machine\r\n", rp2040.getFreeHeap());
     bool rom = coco3 ? coco_boot_load_coco3_rom(g_coco_rom) : coco_boot_load_rom_from_sd(g_coco_rom);
     if (!rom || !coco_machine_init(g_coco_rom, coco3 ? 32768 : 16384)) {
@@ -1517,6 +1520,7 @@ static bool machine_rebuild(bool coco3) {
         return false;
     }
     g_coco3_mode = coco3;
+    Serial.printf("[machine] cold start, state %08lx\r\n", (unsigned long)coco_machine_state_hash());
     if (coco3) coco_machine_set_framebuffer(g_fb);
     settings_apply();
     char cart[80];
@@ -1706,11 +1710,12 @@ static const char *on_file_saved(const char *path) {
 }
 
 // PIZERO-349: commands of our own, typed or in a program. docs/basic-commands.md.
-enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL, BW_RENAME, BW_COPY, BW_MKDIR, BW_RMDIR, BW_RUN, BW_INFO };
+enum { BW_RESTART = 1, BW_DIR, BW_CD, BW_EDIT, BW_KILL, BW_RENAME, BW_COPY, BW_MKDIR, BW_RMDIR, BW_RUN, BW_INFO, BW_DRIVE, BW_SAVE, BW_NEW, BW_CLOAD };
 static const struct basic_word k_basic_words[] = { { "RESTART", BW_RESTART }, { "\xCE", BW_DIR }, { "CD", BW_CD },
     { "\xB6", BW_EDIT }, { "\xD2", BW_KILL },
     { "\xD6", BW_RENAME }, { "\xDE", BW_COPY }, { "MKDIR", BW_MKDIR }, { "RMDIR", BW_RMDIR },
-    { "\x8E", BW_RUN }, { "INFO", BW_INFO } };
+    { "\x8E", BW_RUN }, { "INFO", BW_INFO }, { "\xCF", BW_DRIVE },
+    { "\xD8", BW_SAVE }, { "\x96", BW_NEW }, { "\x97", BW_CLOAD } };
 static int  basic_start(int id, struct basic_ctx *c);
 static bool basic_step(struct basic_ctx *c);
 static void basic_cancel(void);
@@ -2101,9 +2106,34 @@ static int run_cd(struct basic_ctx *c, unsigned d, const char *path) {
     if (decb_files_open(c, d) || decbs_busy(&g_decbs, c, d)) return BASIC_E_AO;
     return coco_boot_cd(d, path);
 }
-static const struct run_env k_run_env = { &coco_boot_copy, run_cd };
+// PIZERO-387: as F10. loop() restarts before the next frame; BASIC waits for it.
+static bool run_cart_start(const char *path, char *why, size_t n) {
+    if (!overlay_launch_request(CAT_CART, path, why, n)) return false;
+    g_txtc->wait = TXTC_EDIT_WAIT;
+    return true;
+}
+static const struct run_env k_run_env = { &coco_boot_copy, run_cd, run_cart_start };
 static int run_first(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
     return run_run(&k_run_env, c, arg, reply, n);
+}
+
+// PIZERO-367: DRIVE.
+static unsigned g_drive_line;
+static int drive_put(struct basic_ctx *c, unsigned d, const char *path) {
+    if (path) return run_cd(c, d, path + 2);
+    if (decb_files_open(c, d) || decbs_busy(&g_decbs, c, d)) return BASIC_E_AO;
+    coco_boot_unload(d);
+    return 0;
+}
+static const struct drive_env k_drive_env = { &coco_boot_files, coco_boot_drive_path, coco_boot_drive_protected, drive_put };
+static int drive_first(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
+    return drive_run(&k_drive_env, c, g_txtc, arg, &g_drive_line, reply, n);
+}
+
+// PIZERO-389: SAVE by itself.
+static bool g_save_said;
+static int save_first(struct basic_ctx *c, const char *, const char *, char *reply, size_t n) {
+    return save_run(&g_decbs, c, &g_save_said, reply, n);
 }
 
 // PIZERO-385: INFO.
@@ -2124,12 +2154,11 @@ static int basic_start(int id, struct basic_ctx *c) {
         dirc_begin(g_dirc, &coco_boot_dir_src, g_dirc + 1, c->peek(0x095A) & 3, IS_COCO3());
         return BASIC_RUN;
     }
-    if (id == BW_RUN) {
-        int r = run_start(c);
-        if (r == TXTC_LOADM) { basic_loadm_exec(c); return BASIC_ERROR; }      // the registers are set up
-        if (r) return BASIC_LEAVE;
-    }
-    if (id == BW_RUN || id == BW_CD || id == BW_EDIT || id == BW_KILL || id == BW_RENAME || id == BW_COPY
+    if (id == BW_RUN && !run_is_ours(c)) return BASIC_LEAVE;
+    if (id == BW_DRIVE && !drive_is_ours(c)) return BASIC_LEAVE;
+    if (id == BW_NEW || id == BW_CLOAD) { save_forget(&g_decbs, c, id == BW_CLOAD); return BASIC_LEAVE; }
+    if (id == BW_SAVE && !save_is_ours(c)) return BASIC_LEAVE;
+    if (id == BW_SAVE || id == BW_DRIVE || id == BW_RUN || id == BW_CD || id == BW_EDIT || id == BW_KILL || id == BW_RENAME || id == BW_COPY
         || id == BW_MKDIR || id == BW_RMDIR || id == BW_INFO) {
         if (id == BW_INFO) {
             g_inf = (struct info *)calloc(1, sizeof *g_inf);
@@ -2146,7 +2175,10 @@ static int basic_start(int id, struct basic_ctx *c) {
         txtc_begin(g_txtc, id == BW_CD ? cd_run : id == BW_EDIT ? edit_run : id == BW_KILL ? kill_first
                            : id == BW_COPY ? copy_first : id == BW_MKDIR ? mkdir_first
                            : id == BW_RMDIR ? rmdir_first : id == BW_RUN ? run_first
-                           : id == BW_INFO ? info_first : rename_first);
+                           : id == BW_INFO ? info_first : id == BW_DRIVE ? drive_first : id == BW_SAVE ? save_first : rename_first);
+        g_save_said = false;
+        g_txtc->drive = id == BW_DRIVE;
+        g_drive_line = 0;
         g_txtc->tail = id == BW_RUN;
         g_txtc->yes = id == BW_COPY ? copy_first : kill_yes;
         g_txtc->two = id == BW_COPY || id == BW_RENAME;
@@ -2193,9 +2225,14 @@ static void perform_launch(void) {
     }
 #ifdef COCO3
     // PIZERO-135: a game for the other machine restarts the board as it.
-    bool want = machine_wanted(g_launch_path);
-    if (want != IS_COCO3() && machine_available(want))
-        switch_machine(want, HO_LAUNCH, kind, g_launch_path);   // PIZERO-314: returns as it
+    // PIZERO-392: and any other gets a new machine too, so that a reboot is a
+    // cold start with nothing to forget. Not one the board has just built:
+    // if building fails, switch_machine restarts the board and comes back here.
+    bool want = machine_wanted(g_launch_path), can = want == IS_COCO3() || machine_available(want);
+    bool fresh = g_boot_handoff.what == HO_LAUNCH;
+    g_boot_handoff.what = HO_NORMAL;
+    if (!fresh || (can && want != IS_COCO3()))
+        switch_machine(can ? want : IS_COCO3(), HO_LAUNCH, kind, g_launch_path);   // PIZERO-314: returns as it
     if (want != IS_COCO3()) {
         Serial.printf("[machine] %s wants the %s, which the card cannot start: running it here\r\n",
                       g_launch_path, want ? "CoCo 3" : "CoCo 2");
@@ -2986,6 +3023,7 @@ void setup() {
         boot_page(MSG_INIT_TITLE, MSG_INIT_BODY, MSG_INIT_DETAIL);
         return;
     }
+    Serial.printf("[machine] power-on, state %08lx\r\n", (unsigned long)coco_machine_state_hash());   // PIZERO-392
     if (IS_COCO3()) {
         // PIZERO-133: the GIME draws straight into the one framebuffer.
         coco_machine_set_framebuffer(g_fb);

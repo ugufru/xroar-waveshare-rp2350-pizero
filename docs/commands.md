@@ -10,9 +10,10 @@ underneath, and what that means for old software, is in
     SAVE"MY FIRST PROGRAM"    an ordinary file on the card
     EDIT"NOTES"               write some notes
 
-They work typed or in a program, on every machine type except the stock `coco2` and
-`coco3`, which leave BASIC as Tandy made it. `basic_commands` in
-[`SETTINGS.md`](../SETTINGS.md) turns them on or off, for one game too. They need
+They work typed or in a program, on the `cocozero` and `coco2+` machines. The stock
+`coco2` and `coco3` leave BASIC as Tandy made it, so there `DRIVE` alone or `CD` is a syntax
+error, also after rebooting into a disk whose own settings file asks for one of them.
+`basic_commands` in [`SETTINGS.md`](../SETTINGS.md) turns them on or off, for one game too. They need
 Disk BASIC 1.1 (`disk11.rom`).
 
 ## Where you are
@@ -39,7 +40,7 @@ simply what is in the current drive, normally drive 0.
   and `RUN`, `BIN` for `LOADM` and `SAVEM`, `DAT` for `OPEN`, `TXT` for `EDIT`. `KILL`,
   `RENAME` and `COPY` need the whole name, as `DIR` shows it.
 - **`*` and `?` stand for other letters.** `LOAD`, `LOADM` and `RUN` take the first match
-  in a folder. `DIR`, `KILL` and `COPY` take them all.
+  in a folder, and `RUN` inside a `.DSK` too. `DIR`, `KILL` and `COPY` take them all.
 - **`GAME/BAS` still means `GAME.BAS`**, as in old listings, unless there is a folder
   `GAME` with a file `BAS` in it.
 - **`:1` on the end means drive 1**, as always: `LOAD"GAME:1"`.
@@ -49,10 +50,11 @@ simply what is in the current drive, normally drive 0.
 | Command | In a folder | Inside a `.DSK` |
 |---|---|---|
 | `DIR`, `DIR"*.BIN"`, `DIR"/COCO/BIN"`, `DIR 1` | Folders first, then files by name, with type and size. Stops at each screenful when typed; BREAK ends it | The same, and how much is free |
-| `RUN"X"` | `X.BAS`; or else `X.BIN`, like `LOADM"X":EXEC`; or else `X.DSK`: goes into it and runs its first program | `X.BAS`, or else `X.BIN` |
-| `RUNM"X"` | Straight to `X.BIN` | The same |
+| `RUN"X"` | `X.BAS`; or else `X.BIN`, like `LOADM"X":EXEC`; or else `X.DSK`: goes into it and runs its first program; or else a cartridge, `X.CCC` or `X.ROM`, here or in `/coco/cart` | `X.BAS`, or else `X.BIN`, or else a cartridge in `/coco/cart` |
+| `DRIVE 1,"X"` `DRIVE 1,UNLOAD` `DRIVE` | Fill a drive, empty it, list all four: see below | The same |
 | `LOAD` `MERGE` `LOADM` | Files of any size | As on a floppy |
 | `SAVE` `SAVEM` | An ordinary file. One it replaces goes to the trash | As on a floppy: the old one is gone |
+| `SAVE` | Saves again to the program file last loaded or saved, and says which: see below | The same |
 | `OPEN"I"` `OPEN"O"`, with `PRINT#` `INPUT#` and so on | Ordinary files of any size | As on a floppy |
 | `KILL"X.BAS"` | To the trash. `KILL"*.BAK"` says how many and asks first | Gone at once; no `*` |
 | `RENAME"A.BAS" TO "B.BAS"` | Renames, and moves: `TO "GAMES"` puts it in that folder. Folders too | Renames |
@@ -73,6 +75,45 @@ The folder has to exist first. A name that is taken stops it with `?AE ERROR`; w
 copied by then stays.
 
 **In a program**, `KILL` and `COPY` with `*` do not ask, and `DIR` does not stop.
+
+## RUN
+
+One `RUN` starts anything. It takes the first it finds: BASIC, machine code, a disk, a
+cartridge. To pick one when several share a name, give the extension: `RUN"X.BIN"`,
+`RUN"X.CCC"`. Machine code takes `LOADM`'s offset: `RUN"X.BIN",&H1000`. A cartridge
+restarts the CoCo, as **F10** does, so the program in memory is lost.
+
+## SAVE by itself
+
+    LOAD"ZAXXON"
+    (change something)
+    SAVE                      SAVING /COCO/BASIC/ZAXXON.BAS
+
+- `LOAD`, `RUN"X"` and `SAVE"X"` set the name. `MERGE`, machine code and data files do not.
+- It is the same file wherever you have gone since. If it is in a `.DSK`, that disk has to be
+  in a drive, and the message names both: `SAVING HI.BAS IN /COCO/DSK/WORK.DSK`.
+- A program that was saved as text (`,A`) is saved as text again.
+- `NEW`, `CLOAD`, a restart, and a `LOAD` that stopped part way forget the name, so that a new
+  program cannot replace the old one. `SAVE` then says `NO NAME YET`.
+- After `RENAME` or `KILL`, `SAVE` still uses the old name, and makes that file again.
+- In a program it saves without a message, and with no name gives `?FN ERROR`.
+
+## The other drives
+
+`CD` is the everyday way into a disk. The drives are for software that wants
+something in a particular one, such as a game's second disk or a program that keeps
+its data in drive 1. The spelling is the CoCo SDC's.
+
+    DRIVE 1,"BACH"            put BACH.DSK in drive 1
+    DRIVE 1,"/COCO/BASIC"     or a folder
+    DRIVE 1,UNLOAD            empty it
+    DRIVE                     what is in all four
+    DRIVE 1                   as always: use drive 1 from now on
+
+The name is looked for where you are, or in the folder the disk you are in is in, and
+then in `/coco/dsk`. `*` and `?` work. Like `CD`, it lasts until power-off, so a program
+cannot change what you picked in **F12**. It is refused with `?AO ERROR` while a file is
+open on that drive, or when another drive has the disk.
 
 ## The trash
 
@@ -104,7 +145,7 @@ Nothing empties it by itself.
   of each line, and they write LF (PIZERO-377). The editor's own files are fine.
 - **BREAK does not stop a `COPY`** (PIZERO-381).
 - **A game started with `RUN` does not get its own settings file**, such as one that says
-  `machine = coco3`. Starting it from F12 or F9 does.
+  `machine = coco3`. Starting it from F12 or F9 does, and so does a cartridge.
 - **A program that uses the new commands** needs a CoCo Zero. On a real CoCo they give
   `?SN ERROR`.
 
