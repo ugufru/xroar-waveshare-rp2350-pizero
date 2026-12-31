@@ -90,7 +90,7 @@ instruction. **Later** means it runs while the program carries on.
 | `$40` | `CHART` | Yes | At once | This chart: 32 bytes, a bit for each command this firmware has | Built |
 | `$41` | `PROFILE` | Yes | At once | The answers to `$00` to `$3F` together, 64 bytes | Built |
 | `$42` | `REPORT` | Yes | Later | The text `INFO` prints: firmware, board, chip, card, memory | Built |
-| `$43` | `TIME` | Yes | At once | The date and time, 7 bytes: year (2), month, day, hour, minute, second | Built |
+| `$43` | `TIME` | Yes | At once | The date and time, 7 bytes: year (2), month, day, hour, minute, second. Approximate, and can be hours behind: the board has no clock of its own and starts from the newest file on the card | Built |
 | `$80` | `STOP` | No | At once | Abandons a transfer | Built |
 | `$81` | `CLOSEALL` | No | At once | Closes every file. One being written is forgotten, the old one kept | PIZERO-401 |
 | `$82` | `RESTART` | Yes | At once | A cold start. It needs a request so that a stray store cannot do it. Can be switched off | PIZERO-403 |
@@ -283,9 +283,34 @@ that test's tail. It has to be repeated by itself.
 
 ## For programs that also run on real hardware
 
-A small library, in assembly and as Forth words, with `find`, `load` and `list`. It looks for the
-port once. Without it, the program uses its own floppy code if it has any, or says it needs a CoCo
-Zero. The fallback is a part you add, so a program made only for the CoCo Zero does not carry it.
+The library is in the `coco` project, with the other libraries our Forth and assembly programs
+share: `lib/zero.asm` to include in a 6809 program, and `lib/zero.fs` with the same calls as Forth
+words.
+
+| Call | Does |
+| --- | --- |
+| `ZFIND`, `z-find` | Is the port here? Ask this first |
+| `ZASK`, `z-ask` | One question, such as how much memory there is |
+| `ZLOAD`, `z-load` | A file into memory |
+| `ZLOADP`, `z-loadp` | A file into a CoCo 3's physical memory, as much as 64K |
+| `ZLIST` and `ZMORE`, `z-list` and `z-more` | The names in a folder, then the ones that did not fit |
+| `ZNEXT`, `z-next` | From one name in that list to the next |
+| `ZSTAT`, `z-stat` | One file's size and date |
+| `ZWAIT`, `z-wait` | Until the transfer ends. Or carry on, and look now and then |
+| `ZSTOP`, `z-stop` | End it now |
+| `ZBLOCK`, `z-block` | The chart, profile, report or time |
+| `ZLOG`, `z-log` | A line in the board's serial log |
+
+If `ZFIND` says no, the program uses its own floppy code if it has any, or says it needs a CoCo
+Zero. That is the program's part: the library does not carry floppy code.
+
+**On a CoCo 3, BASIC owns two bytes in the middle of the spare 64K.** When a program returns to it,
+Super Extended BASIC writes `$FFFF` at physical `$68000`, the start of its `HGET` buffer (the ROM
+at `$E50A`). A program that loads a big file at `$60000` and goes back to BASIC finds those two
+bytes changed. One that keeps the machine, as `gmplay` does, is not affected.
+
+`zcheck.asm` and `zcheck.fs` in [`docs/zero-lib`](zero-lib) try the calls. The host tests run both
+on an emulated 6809 (`test_coco3_boot`; they need `lwasm` and a `coco` checkout beside this one).
 
 ## Why these addresses
 

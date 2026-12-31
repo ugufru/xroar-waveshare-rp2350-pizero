@@ -33,6 +33,7 @@
 #include "../../lib/coco_machine/src/coco3_bus.h"
 #include "../../src/dir_drive.h"
 #include "../../src/rsdos_file.h"
+#include "../../src/zero_files.h"
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -1728,8 +1729,117 @@ static void test_folder_files(void) {
     c3_set_traps(0, NULL);
 }
 
+// PIZERO-400: the library for the Zero port, lib/zero.asm in a coco checkout
+// beside this one, run by the 6809 through docs/zero-lib/zcheck.asm. Needs lwasm.
+static struct zero_port g_zp;
+static struct zf g_zfs;
+static char g_zl[2000];
+static uint8_t g_song[55730];
+static const char *const k_zsongs[] = { "BRAND1A.MID", "BRAND1B.MID", "BRAND1C.MID", "BRAND1D.MID", "BRAND2A.MID", "BRAND3C.MID", "ZED.MID" };
+static uint8_t zl_rd(uint16_t a) { return zp_read(&g_zp, a); }
+static void zl_wr(uint16_t a, uint8_t v) { zp_write(&g_zp, a, v); }
+static void zl_map(struct zp_map *m) {
+    memset(m, 0, sizeof *m);
+    for (unsigned p = 0; p < 8; p++) m->rd[p] = m->wr[p] = c3_page(p);
+    m->top = 0xFE00; m->lo = c3_ram(0x60000); m->hi = c3_ram(0x70000);
+}
+static bool zl_time(uint8_t o[7]) { static const uint8_t t[7] = { 7, 234, 12, 31, 9, 8, 7 }; memcpy(o, t, 7); return true; }
+static void zl_log(const char *t) { strcat(strcat(g_zl, t), "\n"); }
+static const struct zp_host k_zl_host = { zl_map, [](uint8_t c) { return (uint8_t)(c == ZP_RAM ? 8 : c); }, zl_time, zl_log };
+static int g_zdir;
+static bool zl_stat(const char *p, struct dirc_item *it, uint32_t *when) {
+    const struct memfile *m = ld_at(p);
+    if (!m) return false;
+    snprintf(it->name, sizeof it->name, "%s", strrchr(p, '/') + 1); it->size = m->size; it->kind = DIRC_UNKNOWN; *when = 0;
+    return true;
+}
+static const struct zf_card k_zl = { &k_ld, [](const char *) { g_zdir = 0; return (void *)&g_zdir; },
+    [](void *, struct dirc_item *it, uint32_t *when) {
+        if (g_zdir == 7) return 0;
+        strcpy(it->name, k_zsongs[g_zdir++]); it->size = 1000; it->kind = DIRC_UNKNOWN; *when = 0;
+        return 1; },
+    [](void *) {}, zl_stat, NULL, NULL, NULL, [](char *o, size_t n) { snprintf(o, n, "COCO ZERO"); } };
+static bool g_zsame;
+static void zl_same(void) {
+    unsigned bad = 0, first = 0, last = 0;
+    for (unsigned i = 0; i < sizeof g_song; i++) if (*c3_ram(0x60000 + i) != g_song[i]) { if (!bad++) first = i; last = i; }
+    char m[90];
+    snprintf(m, sizeof m, "%u bytes of the song differ, from $%05X to $%05X", bad, 0x60000 + first, 0x60000 + last);
+    if (bad) TEST_FAIL_MESSAGE(m);
+}
+// Assemble or compile with cmd in docs/zero-lib, load what it makes into a
+// started CoCo 3, and EXEC it. False if cmd made nothing.
+static bool zl_run(const char *cmd, int fields) {
+    char full[600];
+    snprintf(full, sizeof full, "cd docs/zero-lib && %s 2>/dev/null", cmd);
+    FILE *f = popen(full, "r");
+    static uint8_t code[32768];
+    size_t n = f ? fread(code, 1, sizeof code, f) : 0;
+    if (f) pclose(f);
+    if (n < 500) return false;
+    for (unsigned i = 0; i < sizeof g_song; i++) g_song[i] = (uint8_t)(i * 7 + i / 256);
+    g_nmem = 0; mem_add("0:/COCO/BACH/BRAND3C.MID", g_song, sizeof g_song);
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    run_fields(240);
+    memset(&g_zp, 0, sizeof g_zp); g_zp.host = &k_zl_host;
+    memset(&g_zfs, 0, sizeof g_zfs); g_zfs.card = &k_zl; g_zl[0] = 0;
+    c3_set_port(zl_rd, zl_wr);
+    unsigned start = 0;
+    for (size_t i = 0; i + 5 <= n;) {
+        unsigned len = (unsigned)code[i + 1] << 8 | code[i + 2], at = (unsigned)code[i + 3] << 8 | code[i + 4];
+        if (code[i]) { start = at; break; }
+        for (unsigned k = 0; k < len; k++) c3_page((at + k) >> 13)[(at + k) & 0x1FFF] = code[i + 5 + k];
+        i += 5 + len;
+    }
+    char go[60];
+    snprintf(go, sizeof go, "EXEC&H%X:PRINT\"BACK\"\n", start);
+    type(go);
+    g_zsame = false;
+    for (int i = 0; i < fields; i++) {
+        bool was = g_zp.active;
+        zf_step(&g_zfs, &g_zp, 16000);
+        // The moment the big load ends: BASIC's own use of $68000 comes later.
+        if (was && !g_zp.active && g_zp.job.phys) { zl_same(); g_zsame = true; }
+        run_fields(1);
+    }
+    printf("$68000: %02X%02X, file %02X%02X\n", *c3_ram(0x68000), *c3_ram(0x68001), g_song[0x8000], g_song[0x8001]);
+    c3_set_port(NULL, NULL);
+    printf("%s", g_zl);
+    return true;
+}
+static void test_zero_lib(void) {
+    if (!load_rom()) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom (32 KB)");
+    if (!zl_run("O=$(mktemp) && lwasm --decb -o $O zcheck.asm && cat $O; rm -f $O", 400)) TEST_IGNORE_MESSAGE("needs lwasm and the coco checkout");
+    SEES("BACK");
+    unsigned a = 0, b = 0;
+    for (int i = 0; i < 0x2000; i++) { a = (a + g_song[i]) & 0xFFFF; b = (b + a) & 0xFFFF; }
+    char want[1200], chart[65];
+    uint8_t bits[32] = { 0 };
+    for (const auto &c : k_zp_commands) bits[c.cmd >> 3] |= (uint8_t)(1u << (c.cmd & 7));
+    for (int i = 0; i < 32; i++) snprintf(chart + 2 * i, 3, "%02X", bits[i]);
+    snprintf(want, sizeof want, "01=01\n10=10\n11=08\n20=20\n21=21\n22=22\n23=23\n31=31\n32=32\n01\n00 %s\n"
+        "00 00010000000000000000000000000000100800000000000000000000000000002021222300000000000000000000000000313200\n"
+        "00 07EA0C1F090807\n00 00000A\n00 000016\nBRAND3C.MID\n"
+        "08 000059\nBRAND1A.MID\nBRAND1B.MID\nBRAND1C.MID\nBRAND1D.MID\n00 00003F\nBRAND2A.MID\nBRAND3C.MID\nZED.MID\n"
+        "07 %04X%04X\n05 000000\n03 000000\n0409\n00 00D9B2\n", chart, a, b);
+    TEST_ASSERT_EQUAL_STRING(want, g_zl);
+    TEST_ASSERT_TRUE(g_zsame);
+}
+// And zero.fs, with the Forth compiler of a coco checkout beside this one.
+static void test_zero_forth(void) {
+    if (!load_rom()) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom (32 KB)");
+    if (!zl_run("K=../../../coco && O=$(mktemp) && python3 $K/tools/fc.py zcheck.fs --kernel $K/kernel/build/kernel.map "
+                "--kernel-bin $K/kernel/build/kernel.bin --output $O >/dev/null && cat $O; rm -f $O", 400))
+        TEST_IGNORE_MESSAGE("needs the coco checkout");
+    TEST_ASSERT_EQUAL_STRING("00080000\n0000000C\n00000016\nBRAND3C.MID\n"
+        "00080059\nBRAND1A.MID\nBRAND1B.MID\nBRAND1C.MID\nBRAND1D.MID\n0000003F\nBRAND2A.MID\nBRAND3C.MID\nZED.MID\n"
+        "00050000\n00800004\n0000D9B2\nEND\n", g_zl);
+    TEST_ASSERT_TRUE(g_zsame);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    if (getenv("ONLY_ZERO")) { RUN_TEST(test_zero_lib); RUN_TEST(test_zero_forth); return UNITY_END(); }
     RUN_TEST(test_row_skip);
     RUN_TEST(test_boots_to_ok);
     RUN_TEST(test_fast_path_matches);
@@ -1742,5 +1852,7 @@ int main(int, char **) {
     RUN_TEST(test_dir_command);
     RUN_TEST(test_cd_command);
     RUN_TEST(test_folder_files);
+    RUN_TEST(test_zero_lib);
+    RUN_TEST(test_zero_forth);
     return UNITY_END();
 }

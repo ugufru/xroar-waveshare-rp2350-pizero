@@ -34,6 +34,11 @@ void c3_set_disk(const uint8_t *rom8k, c3_disk_fn fn);
 // call before every instruction, with the registers it is about to run with.
 typedef int (*c3_disk_write_fn)(unsigned drive, unsigned track, unsigned sector, const uint8_t *in256);
 void c3_set_disk_write(c3_disk_write_fn fn);
+// PIZERO-400: the Zero port at $FF64-$FF67, and RAM as the 6809 sees it (8 KB
+// at page*$2000; NULL where it is not RAM) and by physical address.
+void c3_set_port(uint8_t (*rd)(uint16_t A), void (*wr)(uint16_t A, uint8_t v));
+uint8_t *c3_page(unsigned page);
+uint8_t *c3_ram(uint32_t Z);
 struct c3_regs { uint16_t pc, s, u, x, y; uint8_t a, b, cc, dp; };
 void c3_regs(struct c3_regs *r);
 void c3_set_regs(const struct c3_regs *r);   // from the trace call: PIZERO-362

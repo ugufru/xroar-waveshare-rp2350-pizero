@@ -174,6 +174,12 @@ static void fdc_write(uint16_t A, uint8_t D) {
     fdc_intrq();
 }
 
+static uint8_t (*port_rd)(uint16_t);
+static void (*port_wr)(uint16_t, uint8_t);
+void c3_set_port(uint8_t (*rd)(uint16_t), void (*wr)(uint16_t, uint8_t)) { port_rd = rd; port_wr = wr; }
+uint8_t *c3_page(unsigned p) { return coco_fastbus.wr[p & 7]; }
+uint8_t *c3_ram(uint32_t Z) { return coco3_ram_at(&bus, Z); }
+
 // The GIME's call-back for every cycle, as upstream's cpu_cycle.
 static void cpu_cycle(void *sptr, int ncycles, _Bool RnW, uint16_t A) {
     (void)sptr;
@@ -193,6 +199,7 @@ static void cpu_cycle(void *sptr, int ncycles, _Bool RnW, uint16_t A) {
     default:
         break;
     }
+    if (port_rd && (A & 0xFFFC) == 0xFF64) { if (RnW) cpu->D = port_rd(A); else port_wr(A, cpu->D); }
     if (!RnW && (A & 0xFFF0) == 0xFF90) gime_regs[A & 15] = cpu->D;
     if (!RnW && (A & 0xFFF0) == 0xFFB0) gime_regs[16 + (A & 15)] = cpu->D & 0x3F;
     if (!RnW && ((A & 0xFFFE) == 0xFF90 || (A & 0xFFF0) == 0xFFA0 || (A & 0xFFE0) == 0xFFC0))
