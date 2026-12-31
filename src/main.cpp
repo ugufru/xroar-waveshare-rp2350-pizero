@@ -559,6 +559,10 @@ static void tprintf(const char *fmt, ...) {
 }
 static int g_kb_hold = 0;
 static int g_kb_gap  = 0;
+#ifdef CARD_BENCH
+static bool g_card_bench_request = false;     // PIZERO-395: Ctrl-B
+#include "card_bench.h"
+#endif
 // Serial and autotype press keys on their own layer (PIZERO-163), so
 // releasing one cannot drop a key the USB keyboard is holding.
 
@@ -597,6 +601,9 @@ static void pump_keyboard() {
     if (c < 0) return;
     if (c == 0x10) { g_shot_request = true; return; }   // PIZERO-165: Ctrl-P, a screenshot
     if (c == 0x14) { g_switch_request = true; return; } // PIZERO-314: Ctrl-T, the other machine
+#ifdef CARD_BENCH
+    if (c == 0x02) { g_card_bench_request = true; return; }
+#endif
     uint8_t dscan, shift;
     if (!kt_chord((char)c, &dscan, &shift)) return;
     if (shift == KT_SHIFT_ON) coco_machine_press_key_src(COCO_KEYS_TYPED, K_SHIFT);
@@ -3429,6 +3436,14 @@ void loop() {
 
     // Pace to real time; resync if we fell behind rather than spiral.
     next_us += FRAME_PERIOD_US;
+#ifdef CARD_BENCH
+    if (g_card_bench_request) {
+        g_card_bench_request = false;
+        cb_start(coco_boot_drive_path(0), (uint32_t)g_stream_under);
+        next_us = micros() + FRAME_PERIOD_US;     // opening the file is not part of a frame
+    }
+    cb_frame((uint32_t)next_us, (uint32_t)g_stream_under);
+#endif
     int32_t rem = (int32_t)(next_us - micros());
     // PIZERO-219: the least time any frame had to spare this second, and how
     // many missed their slot. A late frame drops emulated time (the sound

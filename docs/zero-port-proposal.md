@@ -193,8 +193,8 @@ board has the time to emulate a SID beside a CoCo 3 has not been measured.
 
 **About files:**
 
-- **The 6809 carries on while the card works.** A big file arrives a piece per frame, so sound does
-  not break up. The program watches its request's status, or gets on with something else.
+- **The 6809 carries on while the card works.** A big file arrives in pieces, in the time each
+  frame has left, so sound does not break up. The program watches its request's status, or gets on with something else.
 - **Physical addresses** are what make a CoCo 3 load simple: a 57K song lands in spare memory with
   no window to move.
 - **The same rules as BASIC:** a folder locked in F12 cannot be written, and what is deleted or
@@ -210,10 +210,29 @@ board has the time to emulate a SID beside a CoCo 3 has not been measured.
 
 ## How fast
 
-**Not measured, so this is an estimate.** The card is clocked at 12.5 MHz, at best about 1.5 MB a
-second. At 4K a frame, about 3 ms of each 16.7 ms, a 57K song would take about 15 frames, a quarter
-of a second. The CoCo 3 may not have 3 ms to spare while twelve voices play. The first step below is
-to measure it.
+Measured on the board, 2026-12-30 (PIZERO-395), as a CoCo 3, reading a 55,730-byte `.MID` between
+frames. The card delivers about 1 MB a second at its 12 MHz clock.
+
+| Read each frame | Time it takes | At the BASIC prompt | While `gmplay` plays | A 57K song |
+| --- | --- | --- | --- | --- |
+| Nothing | | 8.4 ms to spare | 1.2 ms to spare | |
+| 1K | 1.2 ms | Fine | Fine, with nothing left over | 57 frames |
+| 2K | 2.0 ms | Fine | 4 frames of 240 late | 29 frames |
+| 4K | 3.7 ms | Fine | 165 of 240 late, sound breaks up | 15 frames |
+| 8K | 7.4 ms | Fine | Every frame late, sound breaks up | 8 frames |
+| **2K at a time, only while time is left** | 2.0 ms each | 8K a frame, none late | **1.8K a frame, none late** | **8 frames, or 32** |
+
+"To spare" is the worst frame of about four seconds. The song was at a different place in each
+test, so the middle rows are a guide, not a ranking.
+
+**So `LOAD` must fit itself into the time that is left, not move a fixed amount.** Then a 57K song
+takes 0.13 seconds when the machine is quiet and about half a second under twelve voices, with no
+late frame. Finding and opening the file took 2.7 ms once, which is more than a busy frame has, so
+opening also has to be started in a frame with room, or be done in parts.
+
+Not yet known: the last test while playing counted 323 missing sound samples (7 ms) with no late
+frame. It came straight after the 8K test, which had drained the sound buffer, so it is probably
+that test's tail. It has to be repeated by itself.
 
 ## For programs that also run on real hardware
 
@@ -257,7 +276,7 @@ cannot be changed once programs use them.
 
 ## Order of work
 
-1. **Measure:** card speed in pieces, and time to spare in a frame while `gmplay` plays.
+1. **Measure:** done, see [How fast](#how-fast).
 2. **Agree the registers and the request**, and check the addresses. This is the part that cannot
    change later.
 3. **The questions, `LIST`, `STAT` and `LOAD`** (step 3 in the chart), on the file code BASIC's commands already use
