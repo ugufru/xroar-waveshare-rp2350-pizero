@@ -25,6 +25,12 @@ static inline bool cart_is_banked_size(uint32_t n) {
     return n >= 2 * CART_BANK_SIZE && n <= CART_BANKED_MAX && (n & (n - 1)) == 0;
 }
 
+// Is there room for it: in what the machine it will run on lends, or on the
+// heap with a margin left over? (PIZERO-319, 417)
+static inline bool cart_banked_fits(uint32_t len, uint32_t lend, uint32_t heap, uint32_t margin) {
+    return len <= lend || (heap >= margin && heap - margin >= len);
+}
+
 // Byte offset of the bank a write of D selects, for an image of len bytes.
 static inline uint32_t gmc_bank_offset(uint8_t d, uint32_t len) {
     return ((uint32_t)d << 14) & ((len - 1) & 0x3C000u);

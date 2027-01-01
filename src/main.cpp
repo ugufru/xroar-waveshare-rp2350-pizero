@@ -1936,10 +1936,11 @@ static uint32_t g_cart_big_len = 0;
 static bool     g_cart_big_lent = false;   // PIZERO-319: in the machine's kept block, not the heap
 #define CART_HEAP_MARGIN 16384      // left free for FatFs, USB and stacks
 
-static bool banked_cart_fits(uint32_t len) {
-    uint32_t room = 0;
-    if (coco_machine_cart_room(&room) && len <= room) return true;     // PIZERO-319
-    return (uint32_t)rp2040.getFreeHeap() + (g_cart_big_lent ? 0 : g_cart_big_len) >= len + CART_HEAP_MARGIN;
+// On the machine it will run on, which may not be the one running (PIZERO-417).
+// The two leave about the same heap, within 2 KB.
+static bool banked_cart_fits(uint32_t len, bool coco3) {
+    return cart_banked_fits(len, coco_machine_cart_lend(coco3),
+                            (uint32_t)rp2040.getFreeHeap() + (g_cart_big_lent ? 0 : g_cart_big_len), CART_HEAP_MARGIN);
 }
 
 static void release_small_cart(void) {
@@ -2010,6 +2011,11 @@ static bool overlay_launch_request(int kind, const char *path, char *msg, size_t
     }
     if (strlen(path) >= sizeof g_launch_path) return false;
     FILINFO fi;
+#ifdef COCO3
+    bool want = machine_wanted(path);
+#else
+    bool want = false;
+#endif
     switch (kind) {
     case CAT_DSK: {
         char rom[80];
@@ -2031,7 +2037,7 @@ static bool overlay_launch_request(int kind, const char *path, char *msg, size_t
         if (f_stat(path, &fi) != FR_OK) { snprintf(msg, msg_sz, "CANNOT OPEN IT"); return false; }
         if (cat_cart_size_ok((unsigned long)fi.fsize, COCO_CART_MAX)) break;
         if (cart_is_banked_size((uint32_t)fi.fsize)) {
-            if (!banked_cart_fits((uint32_t)fi.fsize)) {
+            if (!banked_cart_fits((uint32_t)fi.fsize, want)) {
                 snprintf(msg, msg_sz, "NOT ENOUGH MEMORY FOR %luK",
                          (unsigned long)(fi.fsize / 1024));
                 return false;
@@ -2049,7 +2055,6 @@ static bool overlay_launch_request(int kind, const char *path, char *msg, size_t
     // PIZERO-261: a game set to the other machine needs that machine's ROM.
     // Without it, say which and stay in the list, rather than run the game on
     // the wrong machine (machine_available logs the reason on serial too).
-    bool want = machine_wanted(path);
     if (want != IS_COCO3() && !machine_available(want)) {
         snprintf(msg, msg_sz, "NEEDS %s IN /COCO/ROMS", want ? "COCO3.ROM" : "BAS12.ROM");
         return false;
@@ -2324,6 +2329,16 @@ static bool basic_step(struct basic_ctx *c) {
     return false;
 }
 
+// Disk BASIC's ROM and the drives, for a launch.
+static bool disk_basic_in(void) {
+    char rom[80];
+    if (!coco_boot_resolve_cart("disk11.rom", rom, sizeof rom) || !install_cart_file(rom)) return false;
+    coco_machine_install_disk_reader(coco_boot_disk_read_sector);
+    coco_machine_install_disk_writer(coco_boot_disk_write_sector);   // PIZERO-66
+    coco_machine_install_disk_idle(coco_boot_flush_drives);
+    return true;
+}
+
 static void perform_launch(void) {
     int kind = g_launch_kind;
     g_launch_kind = -1;
@@ -2352,12 +2367,8 @@ static void perform_launch(void) {
                   kind == CAT_DSK ? "reboot, drive 0:" : kind == CAT_BIN ? "program" : "cart",
                   g_launch_path);
     switch (kind) {
-    case CAT_DSK: {
-        char rom[80];
-        if (!coco_boot_resolve_cart("disk11.rom", rom, sizeof rom) || !install_cart_file(rom)) return;
-        coco_machine_install_disk_reader(coco_boot_disk_read_sector);
-        coco_machine_install_disk_writer(coco_boot_disk_write_sector);   // PIZERO-66
-        coco_machine_install_disk_idle(coco_boot_flush_drives);
+    case CAT_DSK:
+        if (!disk_basic_in()) return;
         settings_for_game(g_launch_path);         // PIZERO-154
         coco_machine_cold_reset();
         // PIZERO-182: a boot like any other, so autorun decides: on, type
@@ -2375,7 +2386,6 @@ static void perform_launch(void) {
             Serial.print("[launch] no program on the disk: BASIC prompt\r\n");
         }
         break;
-    }
     case CAT_BIN:
         cart_out();
         release_small_cart();                     // PIZERO-271
@@ -2385,7 +2395,18 @@ static void perform_launch(void) {
         g_bin_settle = 30;                        // as at power-on: PIA DDRs settle
         break;
     case CAT_CART:
-        if (!install_cart_file(g_launch_path)) return;
+        if (!install_cart_file(g_launch_path)) {
+            // PIZERO-417: the old cartridge may be out by now. Back to Disk
+            // BASIC, with the reason typed there as a remark.
+            Serial.print("[launch] the cartridge did not load: back to BASIC\r\n");
+            disk_basic_in();
+            coco_machine_cold_reset();
+            g_autorun_cancel = false;
+            g_autotype = "'THE CARTRIDGE DID NOT LOAD\r";
+            g_autotype_warmup = 180;
+            g_autotype_autorun = true;
+            return;
+        }
         settings_for_game(g_launch_path);         // PIZERO-154
         coco_machine_cold_reset();
         break;

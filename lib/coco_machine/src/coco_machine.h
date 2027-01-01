@@ -34,6 +34,8 @@ uint32_t coco_machine_state_hash(void);      // PIZERO-392: to compare a cold st
  * of the kept 64 KB block the VDG buffer does not use, for a bank-switched
  * cartridge image: *len bytes, or NULL on a CoCo 3. */
 uint8_t *coco_machine_cart_room(uint32_t *len);
+/* PIZERO-417: how much that is on a CoCo 2 or a CoCo 3, whichever runs now. */
+uint32_t coco_machine_cart_lend(_Bool coco3);
 
 /* Install an 8 KB cartridge ROM at $C000-$DFFF (mirror to $E000-$FDFF).
  * Pass NULL to remove. Setting a cart also schedules the periodic CART

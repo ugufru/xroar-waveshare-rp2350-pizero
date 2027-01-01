@@ -63,11 +63,21 @@ static void test_chip_on_the_odd_latch_mirrors_only(void) {
         TEST_ASSERT_FALSE(csg_on_latch_mirror(a));
 }
 
+// PIZERO-417: 40 KB lent on a CoCo 2, none on a CoCo 3; 22 KB of heap on either.
+static void test_banked_fits(void) {
+    TEST_ASSERT_TRUE(cart_banked_fits(32768, 40960, 22232, 16384));
+    TEST_ASSERT_FALSE(cart_banked_fits(32768, 0, 22232, 16384));
+    TEST_ASSERT_FALSE(cart_banked_fits(65536, 40960, 24352, 16384));
+    TEST_ASSERT_TRUE(cart_banked_fits(65536, 40960, 65536 + 16384, 16384));
+    TEST_ASSERT_FALSE(cart_banked_fits(32768, 0, 1000, 16384));      // less than the margin
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_banked_sizes);
     RUN_TEST(test_bank_offsets_stay_inside_the_image);
     RUN_TEST(test_even_is_bank_odd_is_sound);
     RUN_TEST(test_chip_on_the_odd_latch_mirrors_only);
+    RUN_TEST(test_banked_fits);
     return UNITY_END();
 }

@@ -1709,6 +1709,9 @@ extern "C" uint8_t *coco_machine_cart_room(uint32_t *len) {
     *len = ARENA_BYTES - COCO_VDG_BUF_BYTES;
     return g_arena + COCO_VDG_BUF_BYTES;
 }
+extern "C" uint32_t coco_machine_cart_lend(bool coco3) {
+    return coco3 || !g_arena ? 0 : ARENA_BYTES - COCO_VDG_BUF_BYTES;
+}
 #endif
 
 static _Bool coco3_init(const uint8_t *rom) {
@@ -1783,6 +1786,7 @@ extern "C" void coco_machine_set_framebuffer(void *fb) { (void)fb; }
 extern "C" void coco_machine_video_invalidate(void) {}
 extern "C" _Bool coco_machine_is_coco3(void) { return 0; }
 extern "C" uint8_t *coco_machine_cart_room(uint32_t *len) { *len = 0; return nullptr; }   // PIZERO-319
+extern "C" uint32_t coco_machine_cart_lend(bool) { return 0; }
 #endif
 
 // - - - init / run ------------------------------------------------
