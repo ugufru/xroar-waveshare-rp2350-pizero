@@ -3161,6 +3161,7 @@ void setup() {
 
     // PIZERO-145: settings from the card, now that the machine exists to
     // take them and before AUTORUN, which reset_button governs.
+    coco_boot_finish_swap();                   // PIZERO-418: a rename or save the power stopped
     coco_boot_recover_text("0:/coco/settings.txt");   // PIZERO-146: finish a cut-off save
     bt_mark(BT_BUILT);                         // PIZERO-315
     if (!coco_boot_load_settings(&g_settings))

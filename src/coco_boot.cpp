@@ -36,6 +36,8 @@ extern "C" {
 #include "rsdos_file.h"         // PIZERO-309: files inside a .DSK, host-tested
 #include "rsdos_dir.h"          // the directory track and sectors
 #include "dmk.h"                // PIZERO-320: DMK images, host-tested
+#define SWN_LOG(...) Serial.printf(__VA_ARGS__)
+#include "swap_note.h"          // PIZERO-418: renames a power cut stopped, tools/powercut
 #include "drive_browse.h"       // PIZERO-293: card paths, host-tested
 #include "dir_drive.h"          // PIZERO-290: a directory as a floppy, host-tested
 #include "dir_command.h"
@@ -711,9 +713,8 @@ extern "C" int coco_boot_text_check(const char *path, uint32_t max, uint32_t *si
 }
 
 // Save safely: write the whole text to PATH.tmp, then swap it in for PATH.
-// A power cut during the write leaves the old file untouched; one between
-// removing the old file and the rename leaves only the .tmp, which
-// coco_boot_recover_text() finishes at the next boot.
+// A power cut during the write leaves the old file untouched; one during the
+// swap is finished at the next boot (swap_note.h).
 static void tmp_path_for(const char *path, char *out, size_t n) {
     snprintf(out, n, "%s.tmp", path);
 }
@@ -745,10 +746,8 @@ extern "C" bool coco_boot_save_text_eol(const char *path, const char *buf, uint3
         return false;
     }
     len = written;
-    fr = f_unlink(path);
-    if (fr != FR_OK && fr != FR_NO_FILE) { Serial.printf("[save] %s: remove old failed (%d)\r\n", path, fr); return false; }
-    fr = f_rename(tmp, path);
-    if (fr != FR_OK) { Serial.printf("[save] %s: rename failed (%d)\r\n", path, fr); return false; }
+    fr = swn_replace(path, nullptr);
+    if (fr != FR_OK) { Serial.printf("[save] %s: swapping it in failed (%d)\r\n", path, fr); return false; }
     Serial.printf("[save] %s: %lu bytes%s\r\n", path, (unsigned long)len,
                   eol && eol[0] == '\r' ? (eol[1] ? " (CRLF)" : " (CR)") : "");
     return true;
@@ -867,6 +866,8 @@ extern "C" bool coco_boot_screenshot8(const uint8_t *fb, const uint16_t *pal565,
                                       char *name, size_t name_sz) {
     return shot_save(nullptr, fb, pal565, w, 2 * h, name, name_sz);
 }
+
+extern "C" void coco_boot_finish_swap(void) { swn_recover(); }
 
 // Finish a save a power cut interrupted: PATH gone, PATH.tmp present.
 extern "C" void coco_boot_recover_text(const char *path) {
@@ -1512,7 +1513,7 @@ extern "C" int coco_boot_create_blank_dsk(const char *dir, const char *base, cha
         watchdog_update();
     }
     if (f_close(&f) != FR_OK) ok = false;
-    if (ok) ok = f_rename(tmp, path) == FR_OK;
+    if (ok) ok = swn_rename(tmp, path) == FR_OK;
     if (!ok) {
         Serial.printf("[dsk] new: writing %s failed\n", tmp);
         f_unlink(tmp);
@@ -1546,7 +1547,7 @@ extern "C" int coco_boot_rename_dsk(const char *old_path, const char *base,
         wp[d] = held[d] && g_dsk_wp(d);
         if (held[d]) eject_quiet(d);
     }
-    FRESULT fr = f_rename(old_path, path);
+    FRESULT fr = swn_rename(old_path, path);
     for (unsigned d = 0; fr == FR_OK && d < COCO_NDRIVE; d++) {     // a drive CD has moved away from it
         if (!g_drive_home[d] || strcmp(g_drive_home[d] + 1, old_path)) continue;
         char *h = (char *)malloc(strlen(path) + 2);
@@ -1981,14 +1982,15 @@ static bool ff_locked(const char *path) {
 
 #define TRASH_DIR "0:/coco/trash"
 
-// Move path to the trash, as NAME.BAS, NAME (2).BAS and so on.
-static bool to_trash(const char *path) {
+// The name path takes in the trash: NAME.BAS, NAME (2).BAS and so on. The
+// caller frees it. NULL if there is none.
+static char *trash_name(const char *path) {
     FRESULT fr = f_mkdir(TRASH_DIR);
-    if (fr != FR_OK && fr != FR_EXIST) return false;
+    if (fr != FR_OK && fr != FR_EXIST) return nullptr;
     const char *leaf = strrchr(path, '/') + 1, *dot = strrchr(leaf, '.');
     int stem = dot && dot != leaf ? (int)(dot - leaf) : (int)strlen(leaf);
     struct ws { FILINFO fi; char to[BRW_PATH_MAX + 24]; } *w = (struct ws *)malloc(sizeof(struct ws));
-    if (!w) return false;
+    if (!w) return nullptr;
     auto name = [&](unsigned k) {
         if (k == 1) snprintf(w->to, sizeof w->to, TRASH_DIR "/%s", leaf);
         else snprintf(w->to, sizeof w->to, TRASH_DIR "/%.*s (%u)%s", stem, leaf, k, leaf + stem);
@@ -1999,10 +2001,16 @@ static bool to_trash(const char *path) {
     unsigned lo = 0, hi = 1;
     while (hi < 60000 && name(hi)) { lo = hi; hi *= 2; }
     while (hi - lo > 1) { unsigned m = (lo + hi) / 2; if (name(m)) lo = m; else hi = m; }
-    bool free_one = !name(hi);
-    fr = free_one ? f_rename(path, w->to) : FR_EXIST;
-    Serial.printf("[file] %s to %s (%d)\r\n", path, w->to, fr);
+    char *to = name(hi) ? nullptr : strdup(w->to);
     free(w);
+    return to;
+}
+
+static bool to_trash(const char *path) {
+    char *to = trash_name(path);
+    FRESULT fr = to ? swn_rename(path, to) : FR_EXIST;
+    Serial.printf("[file] %s to %s (%d)\r\n", path, to ? to : "the trash", fr);
+    free(to);
     return fr == FR_OK;
 }
 
@@ -2146,8 +2154,11 @@ static bool ff_finish(void *f, bool keep) {
     unsigned long n = (unsigned long)f_size(&o->f);
     bool ok = f_close(&o->f) == FR_OK;
     if (keep && ok) {
-        ok = !ff_is_file(o->path) || to_trash(o->path);
-        if (ok) ok = f_rename(tmp, o->path) == FR_OK;
+        char *old = ff_is_file(o->path) ? trash_name(o->path) : nullptr;
+        ok = old || !ff_is_file(o->path);
+        if (ok) ok = swn_replace(o->path, old) == FR_OK;
+        if (old) Serial.printf("[file] %s to %s\r\n", o->path, old);
+        free(old);
         Serial.printf("[file] %s %s, %lu bytes\r\n", ok ? "saved" : "NOT RENAMED, left as .tmp:", o->path, n);
     } else {
         f_unlink(tmp);
@@ -2194,7 +2205,7 @@ static bool in_a_drive(const char *path) {
 
 static int cp_rename(const char *from, const char *to) {
     if (in_a_drive(from) || !strcasecmp(from, "0:/coco")) return BASIC_E_AO;
-    FRESULT fr = f_rename(from, to);
+    FRESULT fr = swn_rename(from, to);
     Serial.printf("[file] %s renamed %s (%d)\r\n", from, to, fr);
     switch (fr) {
     case FR_OK:           return 0;

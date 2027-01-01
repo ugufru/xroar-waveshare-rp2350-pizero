@@ -115,6 +115,12 @@ Ours alone: `CD`, `MKDIR`, `RMDIR`, `INFO`, `RESTART`, `EDIT` with a name, and `
   is. The card keeps the old length until the file is closed: a power cut should leave it as
   it was (not tried). If the card fills, or the machine is reset or switched, it is cut back to
   that length. After any other error BASIC closes its files, and what was added stays.
+- **A power cut during a swap is finished at the next start.** SAVE, COPY, RENAME, KILL and the
+  editor first write what they are about to do in `/coco/swap.txt`, and wipe it after
+  (`src/swap_note.h`). Without it, a cut could leave the file's name missing, or two names for
+  the same data, where deleting one loses the other. `tools/powercut/run.sh` checks this on
+  the Mac by cutting the power after every write. Renaming a folder is not covered. Use a
+  FAT32 card: on exFAT a cut at the wrong moment can hide the rest of a folder.
 - **Nothing is written to a disk image behind Disk BASIC's back while it has files open
   there.** It keeps its own copy of the FAT in memory, and the two would disagree. `EDIT` then
   only shows, and `COPY` says `?AO ERROR`. With none open it reads the FAT again.

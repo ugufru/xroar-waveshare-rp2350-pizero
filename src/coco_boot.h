@@ -111,6 +111,7 @@ bool coco_boot_save_text(const char *path, const char *buf, uint32_t len);
 // for as it is), so the editor saves a file with its own line ends.
 bool coco_boot_save_text_eol(const char *path, const char *buf, uint32_t len, const char *eol);
 void coco_boot_recover_text(const char *path);
+void coco_boot_finish_swap(void);          // PIZERO-418: the same for any file, once, at boot
 
 // PIZERO-165: save the w x h RGB565 screen `fb` as the next
 // /coco/screendumps/SCRnnnn.PNG; its path goes to `name` if given.
