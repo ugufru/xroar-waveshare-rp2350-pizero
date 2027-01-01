@@ -8,6 +8,9 @@
 #include <hardware/structs/qmi.h>
 #include <hardware/structs/xip_ctrl.h>
 #include <hardware/sync.h>
+#include <hardware/structs/pads_qspi.h>
+#include <hardware/flash.h>
+#include <pico/bootrom.h>
 extern size_t __psram_size;
 
 // Raw JEDEC ID read on CS1 (only used when the core found nothing).
@@ -41,6 +44,49 @@ static void __no_inline_not_in_flash_func(raw_id)(uint8_t *out) {
   restore_interrupts(s);
 }
 
+// The same reply, slowly, with SD1 (the line both chips answer on) pulled up or
+// down by the RP2350. A line nobody drives follows the pull. cs 0 is the flash:
+// the control, a chip known to work on the same wires. It is left in the boot
+// ROM's slow read mode afterwards, which is fine for this sketch.
+static int g_sel_during, g_sel_after;   // GPIO 47 while the request is going out, and after it
+static void __no_inline_not_in_flash_func(ask_id)(int cs, bool up, uint8_t *out) {
+  rom_connect_internal_flash_fn conn = (rom_connect_internal_flash_fn)rom_func_lookup_inline(ROM_FUNC_CONNECT_INTERNAL_FLASH);
+  rom_flash_exit_xip_fn leave = (rom_flash_exit_xip_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_EXIT_XIP);
+  rom_flash_flush_cache_fn flush = (rom_flash_flush_cache_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_FLUSH_CACHE);
+  rom_flash_enter_cmd_xip_fn enter = (rom_flash_enter_cmd_xip_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_ENTER_CMD_XIP);
+  const uint32_t sel = cs ? QMI_DIRECT_CSR_ASSERT_CS1N_BITS : QMI_DIRECT_CSR_ASSERT_CS0N_BITS;
+  uint32_t s = save_and_disable_interrupts();
+  if (!cs) { conn(); leave(); }
+  uint32_t pad = pads_qspi_hw->io[2];
+  pads_qspi_hw->io[2] = (pad & ~(PADS_QSPI_GPIO_QSPI_SD1_PUE_BITS | PADS_QSPI_GPIO_QSPI_SD1_PDE_BITS))
+                      | (up ? PADS_QSPI_GPIO_QSPI_SD1_PUE_BITS : PADS_QSPI_GPIO_QSPI_SD1_PDE_BITS);
+  qmi_hw->direct_csr = 200u << QMI_DIRECT_CSR_CLKDIV_LSB | QMI_DIRECT_CSR_EN_BITS;
+  while (qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS) {}
+  for (volatile int i = 0; i < 2000; i++) {}
+  qmi_hw->direct_csr |= sel;
+  for (int i = 0; i < 12; i++) {
+    qmi_hw->direct_tx = i == 0 ? 0x9f : 0x00;
+    while (!(qmi_hw->direct_csr & QMI_DIRECT_CSR_TXEMPTY_BITS)) {}
+    while (qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS) {}
+    out[i] = qmi_hw->direct_rx;
+  }
+  g_sel_during = !!(sio_hw->gpio_hi_in & (1u << (47 - 32)));
+  qmi_hw->direct_csr &= ~(sel | QMI_DIRECT_CSR_EN_BITS);
+  for (volatile int i = 0; i < 200; i++) {}
+  g_sel_after = !!(sio_hw->gpio_hi_in & (1u << (47 - 32)));
+  pads_qspi_hw->io[2] = pad;
+  if (!cs) { flush(); enter(); }
+  restore_interrupts(s);
+}
+static void show_ids() {
+  for (int cs = 1; cs >= 0; cs--) for (int up = 0; up < 2; up++) {
+    uint8_t id[12]; ask_id(cs, up, id);
+    Serial.printf("[psram] %s, line pulled %s:", cs ? "PSRAM" : "flash", up ? "up  " : "down");
+    for (int i = 0; i < 12; i++) Serial.printf(" %02X", id[i]);
+    Serial.printf("   GPIO47 %d, then %d\n", g_sel_during, g_sel_after); Serial.flush();
+  }
+}
+
 // Drive CS1 by hand only from RAM with interrupts off: with CS low, a live chip
 // would answer the flash's own XIP fetches and corrupt them.
 static void __no_inline_not_in_flash_func(cs_probe)(int *idle, int *lo, int *hi) {
@@ -72,6 +118,7 @@ static void run() {
     Serial.print("[psram] raw 0x9F reply:");
     for (int i = 0; i < 12; i++) Serial.printf(" %02X", id[i]);
     Serial.println("\n[psram] expected bytes 4/5 = 0D 5D (AP Memory, known-good die)");
+    show_ids();
     return;
   }
   const uint32_t n = __psram_size / 4;
