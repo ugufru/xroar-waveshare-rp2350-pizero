@@ -7,16 +7,8 @@ ticket (`PIZERO-NN`) and the deep docs (`README.md`, `docs/`). The short ranked
 list of what to pick up next is `roadmap.jsonl` (shown at the top of
 `issues.html`).
 
-_Last updated: 2026-12-31 (the pause when a program starts, `PIZERO-408`, is now
-first; BASIC's file commands work on folders; the Zero port's first piece is
-built and `gmplay` uses it, `396` to `400`; the lost video signal fixed, `407`).
-Before that, 2026-11-08: a USB MIDI interface on the host port, `PIZERO-305`,
-since done, with `339` beside it. 2026-11-05: `PIZERO-328` measured and deferred for RAM, its fetch step filed as `338`; the CoCo 3 demos at full speed on average:
-`PIZERO-326`, `327`, `330`, `331`, `333`, `334` done, SCARED from about 190 to
-136.3 host clocks per emulated cycle; the peaks are `335`. Before that,
-2026-11-01: the CoCo Zero is a CoCo 3, `PIZERO-280`; switching machine in
-place, `314`, `319`; a DAC-off soak for `203` running; directory drives agreed
-and sequenced, `PIZERO-288` to `304`)._
+_Last updated: 2026-12-31 (`PIZERO-408`, the pause when a program starts, and
+`PIZERO-370`, Tab, are done; `PIZERO-271` is next)._
 
 ## Where things stand
 
