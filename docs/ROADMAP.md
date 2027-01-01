@@ -8,7 +8,7 @@ list of what to pick up next is `roadmap.jsonl` (shown at the top of
 `issues.html`).
 
 _Last updated: 2026-12-31 (the pause when a program starts, `PIZERO-408`, and
-Tab, `PIZERO-370`, done, `271` next; BASIC's file commands work on folders; the Zero port's first piece is
+Tab, `PIZERO-370`, done, `354` next; BASIC's file commands work on folders; the Zero port's first piece is
 built and `gmplay` uses it, `396` to `400`; the lost video signal fixed, `407`).
 Before that, 2026-11-08: a USB MIDI interface on the host port, `PIZERO-305`,
 since done, with `339` beside it. 2026-11-05: `PIZERO-328` measured and deferred for RAM, its fetch step filed as `338`; the CoCo 3 demos at full speed on average:
@@ -123,10 +123,11 @@ with them stayed as `coco2+` (`PIZERO-280`).
 
 Done today: `PIZERO-408` (starting a program no longer breaks up the sound; a
 `.DSK` still does, `PIZERO-416`) and `PIZERO-370` (Tab finishes a file name at
-the BASIC prompt).
+the BASIC prompt), and `PIZERO-271` and `273` (the cartridge and the file list
+out of static RAM) checked on the board. Found on the way: `PIZERO-417`, a
+bank-switched cartridge that does not fit, started from a CoCo 2.
 
-Now, in the order of `roadmap.jsonl`: `PIZERO-271` (a short check, then
-close), `PIZERO-354` (the rest of sequential files) and `PIZERO-401` (saving
+Now, in the order of `roadmap.jsonl`: `PIZERO-354` (the rest of sequential files) and `PIZERO-401` (saving
 through the Zero port).
 
 ## The Zero port (first piece built 2026-12-31)
