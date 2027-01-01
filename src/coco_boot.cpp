@@ -1893,7 +1893,11 @@ extern "C" const uint8_t font_6847t2[];   // PIZERO-166: the card draws with our
 
 static const char *ff_folder(unsigned d) { return coco_boot_drive_is_dir(d) ? g_dsk_path[d] : nullptr; }
 
+// PIZERO-408: one file RUN looked into, open for whoever loads it.
+static struct ff_kept { void *f; uint32_t size; char path[BRW_PATH_MAX]; } *g_kept;
+
 static bool ff_is_file(const char *path) {
+    if (g_kept && !strcmp(path, g_kept->path)) return true;
     FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
     bool ok = fi && f_stat(path, fi) == FR_OK && !(fi->fattrib & AM_DIR);
     free(fi);
@@ -1924,6 +1928,14 @@ static bool ff_first(const char *folder, const char *pattern, const char *ext, c
 }
 
 static void *ff_open(const char *path, uint32_t *size) {
+    if (g_kept && !strcmp(path, g_kept->path)) {
+        void *f = g_kept->f;
+        *size = g_kept->size;
+        free(g_kept);
+        g_kept = nullptr;
+        return f;
+    }
+    coco_boot_keep(nullptr, nullptr, 0);
     FIL *f = (FIL *)malloc(sizeof *f);
     if (!f) { Serial.printf("[file] no memory to open %s\r\n", path); return nullptr; }
     FRESULT fr = f_open(f, path, FA_READ);
@@ -1945,6 +1957,16 @@ static int ff_read(void *f, uint32_t off, uint8_t *out, int n) {
 }
 
 static void ff_close(void *f) { f_close((FIL *)f); free(f); }
+
+void coco_boot_keep(void *f, const char *path, uint32_t size) {
+    if (g_kept) { ff_close(g_kept->f); free(g_kept); g_kept = nullptr; }
+    if (!f) return;
+    g_kept = (struct ff_kept *)malloc(sizeof *g_kept);
+    if (!g_kept || strlen(path) >= sizeof g_kept->path) { free(g_kept); g_kept = nullptr; ff_close(f); return; }
+    g_kept->f = f;
+    g_kept->size = size;
+    strcpy(g_kept->path, path);
+}
 
 // The lock of the folder F12 put there goes with it when CD moves on.
 // PIZERO-383: where the file is decides, not how it was named. A drive CD has
@@ -2047,6 +2069,7 @@ extern "C" int coco_boot_kill(const char *here, const char *name, bool *for_good
 struct ff_out { FIL f; char path[BRW_PATH_MAX]; };
 
 static void *ff_create(const char *path, uint8_t *err) {
+    coco_boot_keep(nullptr, nullptr, 0);
     struct ff_out *o = (struct ff_out *)malloc(sizeof *o);
     FILINFO *fi = (FILINFO *)malloc(sizeof *fi);
     *err = 0;

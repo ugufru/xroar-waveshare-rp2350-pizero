@@ -1771,7 +1771,7 @@ static bool basic_routine(struct basic_ctx *c) {
     return decbs_routine(&g_decbs, c);
 }
 static bool g_rom_next;                           // the next statement is one we gave back
-static void basic_reset(void) { decbs_reset(&g_decbs); g_rom_next = false; }
+static void basic_reset(void) { coco_boot_keep(nullptr, nullptr, 0); decbs_reset(&g_decbs); g_rom_next = false; }
 static const struct basic_commands k_basic_commands = {
     k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_start, basic_step, basic_cancel,
     DECBS_BLOCKS, basic_routine, basic_reset };
@@ -2162,9 +2162,11 @@ static bool run_cart_start(const char *path, char *why, size_t n) {
     g_txtc->wait = TXTC_EDIT_WAIT;
     return true;
 }
-static const struct run_env k_run_env = { &coco_boot_copy, run_cd, run_cart_start };
-static int run_first(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
-    return run_run(&k_run_env, c, arg, reply, n);
+static uint32_t run_frame(void) { return g_frame_count; }
+static const struct run_env k_run_env = { &coco_boot_copy, run_cd, run_cart_start, run_frame, coco_boot_keep };
+static struct run *g_run;                         // while a RUN is being worked out
+static int run_step(struct basic_ctx *c, const char *arg, const char *, char *reply, size_t n) {
+    return run_run(g_run, c, arg, reply, n);
 }
 
 // PIZERO-367: DRIVE.
@@ -2196,6 +2198,7 @@ static int info_first(struct basic_ctx *c, const char *arg, const char *, char *
 
 static int basic_start(int id, struct basic_ctx *c) {
     if (g_rom_next) { g_rom_next = false; return BASIC_LEAVE; }
+    coco_boot_keep(nullptr, nullptr, 0);          // PIZERO-408: left by a RUN that came to nothing
     if (id == BW_EDIT && !txtc_edit_is_ours(c)) return BASIC_LEAVE;
     if (id == BW_DIR) {                           // PIZERO-359
         // In one piece, with the card's half behind it. No memory: the ROM's DIR.
@@ -2215,6 +2218,11 @@ static int basic_start(int id, struct basic_ctx *c) {
             if (!g_inf) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
             g_inf->env = &k_info_env;
         }
+        if (id == BW_RUN) {
+            g_run = (struct run *)calloc(1, sizeof *g_run);
+            if (!g_run) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
+            g_run->env = &k_run_env;
+        }
         if (id == BW_COPY) {
             g_copy = (struct copy *)calloc(1, sizeof *g_copy);
             if (!g_copy) { basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
@@ -2224,7 +2232,7 @@ static int basic_start(int id, struct basic_ctx *c) {
         if (!g_txtc) { basic_cancel(); basic_error(c, BASIC_E_OM); return BASIC_ERROR; }
         txtc_begin(g_txtc, id == BW_CD ? cd_run : id == BW_EDIT ? edit_run : id == BW_KILL ? kill_first
                            : id == BW_COPY ? copy_first : id == BW_MKDIR ? mkdir_first
-                           : id == BW_RMDIR ? rmdir_first : id == BW_RUN ? run_first
+                           : id == BW_RMDIR ? rmdir_first : id == BW_RUN ? run_step
                            : id == BW_INFO ? info_first : id == BW_DRIVE ? drive_first : id == BW_SAVE ? save_first : rename_first);
         g_save_said = false;
         g_txtc->drive = id == BW_DRIVE;
@@ -2252,6 +2260,9 @@ static void basic_cancel(void) {
     if (g_inf) info_end(g_inf);
     free(g_inf);
     g_inf = nullptr;
+    if (g_run) run_end(g_run);
+    free(g_run);
+    g_run = nullptr;
     if (g_copy) copy_abort(g_copy);
     free(g_copy);
     g_copy = nullptr;

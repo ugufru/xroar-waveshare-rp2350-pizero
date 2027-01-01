@@ -23,7 +23,69 @@ struct run_env {
     int (*cd)(struct basic_ctx *c, unsigned drive, const char *path);     // 0, or twice a BASIC error
     // Restart with this cartridge. False if it cannot, with why in reply.
     bool (*cart)(const char *path, char *reply, size_t n);
+    uint32_t (*frame)(void);            // a number that changes with every frame
+    // Instead of closing a file RUN has looked into: LOADM or the ROM's RUN
+    // is about to open the same one.
+    void (*keep)(void *f, const char *path, uint32_t size);
 };
+
+// One look at the card a frame (PIZERO-408). Each costs about 5 ms on the board,
+// found or not, and RUN needs several: in one frame they stopped the sound.
+// So run_run may be called many times for one RUN. Every time it starts again
+// from the top, and the looks already made are answered from this list, in the
+// same order. At the first new one in a frame that has had its look, everything
+// after is false and run_run says TXTC_MORE. Nothing may be changed before
+// run_rested says so.
+#define RUN_LOOKS 32                    // more than any RUN makes; past it they are not spread out
+struct run {
+    const struct run_env *env;
+    struct { int val; char *name; } did[RUN_LOOKS];
+    uint8_t n, at;
+    bool looked, wait;
+    uint32_t frame;                     // of the last look
+};
+static struct run *run_now;             // the card's functions take no context
+
+static inline void run_end(struct run *r) {
+    for (int i = 0; i < r->n; i++) free(r->did[i].name);
+    r->n = 0;
+}
+static inline bool run_rested(struct run *r) {
+    if (r->looked && r->frame == r->env->frame()) r->wait = true;
+    return !r->wait;
+}
+// The answer from before, or -1: look now, and give it to run_did. 0 while waiting.
+static inline int run_look(struct run *r, const char **name) {
+    if (r->wait) return 0;
+    if (r->at < r->n) { if (name) *name = r->did[r->at].name; return r->did[r->at++].val; }
+    if (r->n < RUN_LOOKS && !run_rested(r)) return 0;
+    r->looked = true;
+    r->frame = r->env->frame();
+    return -1;
+}
+static inline int run_did(struct run *r, int val, const char *name) {
+    if (r->n == RUN_LOOKS) return val;
+    char *copy = name ? strdup(name) : NULL;
+    if (name && !copy) return 0;        // no memory: not found
+    r->did[r->n].val = val;
+    r->did[r->n++].name = copy;
+    r->at = r->n;
+    return val;
+}
+static inline bool run_is_file(const char *path) {
+    int v = run_look(run_now, NULL);
+    return v >= 0 ? v : run_did(run_now, run_now->env->copy->card->names.is_file(path), NULL);
+}
+static inline bool run_first(const char *folder, const char *pattern, const char *ext, char *name, size_t n) {
+    const char *was = NULL;
+    int v = run_look(run_now, &was);
+    if (v < 0) {
+        v = run_now->env->copy->card->names.first(folder, pattern, ext, name, n);
+        return run_did(run_now, v, v ? name : NULL);
+    }
+    if (v) snprintf(name, n, "%s", was);
+    return v;
+}
 
 enum { RUN_NONE, RUN_BASIC, RUN_ML, RUN_DISK, RUN_CART };
 #define RUN_CARTS "0:/coco/cart"    // looked in when it is not where you are
@@ -39,19 +101,22 @@ static inline bool run_is_ours(struct basic_ctx *c) {
     return run_rom_ok(c) && c->peek(basic_peek16(c, BASIC_CHARAD)) == '"';
 }
 
-static inline int run_kind(const struct decbs_card *card, const char *path) {
+static inline int run_kind(struct run *r, const char *path) {
+    const struct decbs_card *card = r->env->copy->card;
     uint8_t x = dirc_kind_of_ext(path);
     if (x == DIRC_DISK) return RUN_DISK;
     if (x == DIRC_CART || x == DIRC_ROM) return RUN_CART;
+    int was = run_look(r, NULL);
+    if (was >= 0) return was;                       // RUN_NONE while waiting
     struct ws { uint8_t head[512], tail[5]; } *w = (struct ws *)malloc(sizeof(struct ws));
-    if (!w) return RUN_NONE;
+    if (!w) return run_did(r, RUN_NONE, NULL);
     int kind = RUN_NONE;
     uint32_t size = 0;
     void *f = card->open(path, &size);
     if (f) {
         int n = card->read(f, 0, w->head, 512);
         bool t = size >= 10 && card->read(f, size - 5, w->tail, 5) == 5;
-        card->close(f);
+        r->env->keep(f, path, size);
         char ext[3];
         uint8_t type, ascii;
         dirc_ext(strrchr(path, '/') + 1, ext);
@@ -62,7 +127,7 @@ static inline int run_kind(const struct decbs_card *card, const char *path) {
         }
     }
     free(w);
-    return kind;
+    return run_did(r, kind, NULL);
 }
 
 // The type of a file on a disk, or -1.
@@ -111,12 +176,12 @@ static inline int run_cart(const struct run_env *e, struct basic_ctx *c, const c
 }
 
 // A cartridge by that name: where you are, unless that is a disk, then in /coco/cart.
-static inline bool run_find_cart(const struct decbs_card *card, const char *here, const char *name, char *path, size_t n) {
+static inline bool run_find_cart(struct run *r, const struct fnm_card *names, const char *here, const char *name, char *path, size_t n) {
     static const char *const ext[2] = { "CCC", "ROM" };
     const char *base[2] = { here ? here : name[0] == '/' ? BRW_ROOT : NULL, strchr(name, '/') ? NULL : RUN_CARTS };
     for (int b = 0; b < 2; b++)
         for (int i = 0; base[b] && i < 2; i++)
-            if (fnm_find(&card->names, base[b], name, ext[i], path, n) && run_kind(card, path) == RUN_CART) return true;
+            if (fnm_find(names, base[b], name, ext[i], path, n) && run_kind(r, path) == RUN_CART) return true;
     return false;
 }
 
@@ -149,8 +214,16 @@ static inline int run_disk_wild(const struct run_env *e, struct basic_ctx *c, un
     return TXTC_LINE;
 }
 
-static inline int run_run(const struct run_env *e, struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+// The same, as one of RUN's looks.
+static inline int run_type(struct run *r, unsigned d, const char name[11]) {
+    int v = run_look(r, NULL);
+    return (v >= 0 ? v : run_did(r, run_disk_type(r->env->copy, d, name) + 1, NULL)) - 1;
+}
+
+static inline int run_pick(struct run *r, struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+    const struct run_env *e = r->env;
     const struct decbs_card *card = e->copy->card;
+    const struct fnm_card names = { run_is_file, card->names.is_folder, run_first };
     char name[256], path[BRW_PATH_MAX];
     unsigned d = c->peek(DECB_DEFDRV) & 3;
     snprintf(name, sizeof name, "%s", arg ? arg : "");
@@ -159,38 +232,51 @@ static inline int run_run(const struct run_env *e, struct basic_ctx *c, const ch
     if (!here && name[0] != '/') {
         char n11[11];
         if (!e->copy->is_disk(d)) return TXTC_ROM;
-        if (strpbrk(name, "*?")) { int r = run_disk_wild(e, c, d, name); if (r) return r; }
+        if (strpbrk(name, "*?")) {
+            if (run_look(r, NULL) < 0) { int v = run_disk_wild(e, c, d, name); if (v) return v; run_did(r, 0, NULL); }
+        }
         else if (rsdos_name11(name, n11)) {
             int type;
             bool plain = !memcmp(n11 + 8, "   ", 3);
             if (plain) memcpy(n11 + 8, "BAS", 3);
-            if ((type = run_disk_type(e->copy, d, n11)) < 0 && plain) {
+            if ((type = run_type(r, d, n11)) < 0 && plain) {
                 memcpy(n11 + 8, "BIN", 3);
-                type = run_disk_type(e->copy, d, n11);
+                type = run_type(r, d, n11);
             }
             if (type >= 0) return type == RSDOS_ML && (!plain || n11[9] == 'I') ? TXTC_LOADM : TXTC_ROM;
         }
-        return run_find_cart(card, NULL, name, path, sizeof path) ? run_cart(e, c, path, reply, n) : TXTC_ROM;
+        return run_find_cart(r, &names, NULL, name, path, sizeof path) && run_rested(r) ? run_cart(e, c, path, reply, n) : TXTC_ROM;
     }
     // Each is looked for the way the command that will load it looks, so that
     // both find the same file.
     static const char *const ext[3] = { "BAS", "BIN", "DSK" }, *const all[5] = { "BAS", "BIN", "DSK", "CCC", "ROM" };
     bool wild = strpbrk(name, "*?") != NULL;
     for (int i = 0; i < 3; i++) {
-        if (!fnm_find(&card->names, here ? here : BRW_ROOT, name, ext[i], path, sizeof path)) continue;
+        if (!fnm_find(&names, here ? here : BRW_ROOT, name, ext[i], path, sizeof path)) continue;
         // A pattern finds some file even when none has this extension: leave
         // one of a later kind for its turn.
         bool later = false;
         for (int j = 0; wild && j < 5; j++) later |= j != i && fnm_has_ext(path, all[j]);
         if (later) continue;
-        int kind = run_kind(card, path);
+        int kind = run_kind(r, path);
+        if (!run_rested(r)) return TXTC_MORE;
         if (kind == RUN_CART) return run_cart(e, c, path, reply, n);
         if (kind == RUN_DISK) return run_disk(e, c, d, path, reply, n);
         if (i == 0 && (kind == RUN_BASIC || (kind == RUN_NONE && !wild))) return TXTC_ROM;
         if (i == 1 && kind == RUN_ML) return TXTC_LOADM;
     }
-    if (run_find_cart(card, here, name, path, sizeof path)) return run_cart(e, c, path, reply, n);
+    if (run_find_cart(r, &names, here, name, path, sizeof path) && run_rested(r)) return run_cart(e, c, path, reply, n);
     return TXTC_ROM;                                // which says what is wrong
+}
+
+static inline int run_run(struct run *r, struct basic_ctx *c, const char *arg, char *reply, size_t n) {
+    run_now = r;
+    r->at = 0;
+    r->wait = false;
+    int v = run_pick(r, c, arg, reply, n);
+    // What the ROM does next looks at the card too, so that waits as well.
+    if (r->wait || ((v == TXTC_ROM || v == TXTC_LOADM) && !run_rested(r))) return TXTC_MORE;
+    return v;
 }
 
 #endif  // RUN_COMMAND_H

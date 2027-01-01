@@ -221,6 +221,9 @@ int coco_boot_kill(const char *here, const char *name, bool *for_good, unsigned 
 // PIZERO-350: the card, for Disk BASIC's file routines (decb_steps.h).
 struct decbs_card;
 extern const struct decbs_card coco_boot_files;
+// PIZERO-408: a file from its open() that is about to be opened again. The next
+// open() of that path gets it back; any other closes it, and so does a NULL f.
+void coco_boot_keep(void *f, const char *path, uint32_t size);
 // PIZERO-357, 358: and for COPY and RENAME (copy_command.h).
 struct copy_env;
 extern const struct copy_env coco_boot_copy;

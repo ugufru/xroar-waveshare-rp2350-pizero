@@ -1095,10 +1095,11 @@ static const struct memfile *ld_at(const char *p) {
     return NULL;
 }
 static const char *ld_folder(unsigned d) { return d ? NULL : g_ld_here; }
-static bool ld_is_file(const char *p) { return ld_at(p) != NULL; }
+static int g_looks;                                    // PIZERO-408: at the card, each about 5 ms on the board
+static bool ld_is_file(const char *p) { g_looks++; return ld_at(p) != NULL; }
 static bool ld_is_folder(const char *p) { return !strcasecmp(p, "0:/coco") || !strcasecmp(p, "0:/coco/games"); }
 static bool ld_first(const char *folder, const char *pat, const char *ext, char *name, size_t n) {
-    name[0] = 0;
+    name[0] = 0; g_looks++;
     for (int i = 0; i < g_nmem; i++) {
         char dir[96];
         const char *leaf = brw_leaf(g_mem[i].name);
@@ -1109,6 +1110,7 @@ static bool ld_first(const char *folder, const char *pat, const char *ext, char 
 }
 static void *ld_open(const char *p, uint32_t *size) {
     const struct memfile *m = ld_at(p);
+    g_looks++;
     if (!m) return NULL;
     *size = m->size; g_ld_opens++;
     return (void *)m;
@@ -1217,9 +1219,24 @@ static char g_cd[96];
 static int k_cd(struct basic_ctx *, unsigned d, const char *p) { snprintf(g_cd, sizeof g_cd, "%u %s", d, p); g_ld_here = NULL; return 0; }
 static char g_cart[96];
 static bool k_cart(const char *p, char *why, size_t n) { if (strstr(p, "BAD")) { snprintf(why, n, "NOT A CARTRIDGE IMAGE"); return false; } snprintf(g_cart, sizeof g_cart, "%s", p); return true; }
-static const struct run_env k_run = { &k_env, k_cd, k_cart };
+// Two calls a frame, so that the second has to wait. No frame may have two looks.
+static int g_runs, g_run_most;
+static uint32_t k_frame(void) { return (uint32_t)g_runs / 2; }
+static void k_keep(void *f, const char *, uint32_t) { ld_close(f); }
+static const struct run_env k_run = { &k_env, k_cd, k_cart, k_frame, k_keep };
+static struct run g_rn;
 
-static int k_runit(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) { return run_run(&k_run, c, a, r, n); }
+static int k_runit(struct basic_ctx *c, const char *a, const char *, char *r, size_t n) {
+    static int frame_looks;
+    int was = g_looks;
+    if (!(++g_runs & 1)) frame_looks = 0;
+    int v = run_run(&g_rn, c, a, r, n);
+    frame_looks += g_looks - was;
+    if (frame_looks > g_run_most) g_run_most = frame_looks;
+    // The ROM opens the file next: not in a frame that has had its look.
+    if (v == TXTC_ROM || v == TXTC_LOADM) TEST_ASSERT_EQUAL_INT(0, frame_looks);
+    return v;
+}
 
 // PIZERO-385: the real INFO.
 static bool in_stat(const char *p, struct info_stat *st) {
@@ -1256,6 +1273,7 @@ static int k_start(int id, struct basic_ctx *c) {
     if (id >= 10) { save_forget(&g_ld, c, id == 11); return BASIC_LEAVE; }
     if (id == 9 && !save_is_ours(c)) return BASIC_LEAVE;
     g_svs = false;
+    if (id == 6) { run_end(&g_rn); memset(&g_rn, 0, sizeof g_rn); g_rn.env = &k_run; }
     txtc_begin(&g_kt, id == 9 ? k_save : id == 8 ? k_drive : id == 1 ? k_first : id == 2 ? k_rename : id == 3 ? k_copy : id == 4 ? k_mkdir : id == 5 ? k_rmdir : id == 7 ? k_info : k_runit); g_kt.yes = id == 3 ? k_copy : k_yes;
     g_kt.two = id == 2 || id == 3; g_kt.tail = id == 6; g_kt.drive = id == 8; g_dvn = 0;
     g_fo_card = k_ld; g_fo_card.names.is_folder = fo_is_folder;
@@ -1681,6 +1699,7 @@ static void test_folder_files(void) {
     memset(g_img + (17 * 18 + 2) * 256, 0xFF, 9 * 256);         // an empty disk
     g_ld_here = "0:/coco";
     ld_do("RUN\"DISK\"", "NO PROGRAM TO RUN", 200);
+    TEST_ASSERT_EQUAL_INT(1, g_run_most);                    // PIZERO-408: never two looks at the card in a frame
     // PIZERO-389: SAVE by itself. In a folder:
     g_ld_here = "0:/coco";
     mem_add("0:/coco/Mine.bas", game, sizeof game - 1);

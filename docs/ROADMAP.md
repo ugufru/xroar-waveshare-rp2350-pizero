@@ -125,7 +125,8 @@ with them stayed as `coco2+` (`PIZERO-280`).
 the program, so the sound breaks up at every start. Time the parts first, then
 search the folder once or spread the work over frames, as DIR and COPY do.
 
-After it, in the order of `roadmap.jsonl`: `PIZERO-271` (a short check, then
+After it, in the order of `roadmap.jsonl`: `PIZERO-370` (Tab finishes a file
+name at the BASIC prompt), `PIZERO-271` (a short check, then
 close), `PIZERO-354` (the rest of sequential files) and `PIZERO-401` (saving
 through the Zero port).
 

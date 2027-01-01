@@ -172,6 +172,16 @@ RMDIR can use it. `coco_boot_cd` puts the folder or disk in the current drive.
 
 `src/run_command.h` only decides; the ROM does the loading.
 
+- **One look at the card a frame** (PIZERO-408). Finding a path costs about 5 ms on
+  the board whether it is there or not, and more in a big folder. RUN needs three to
+  a dozen, and the sound lost to a long frame is not made up. So RUN starts again
+  from the top each frame, with the answers it already has kept in a list
+  (`struct run`), and makes one new look. The file it looked into stays open
+  (`coco_boot_keep`) for LOADM or the ROM's RUN. Starting gmplay went from one frame
+  of 44 ms to none over 15.1; a name that is nowhere still costs a few late frames,
+  up to 19 ms, without a gap in the sound. RUN of a `.DSK` still has a gap:
+  putting it in the drive and reading its directory are one step (PIZERO-416).
+
 - **Entering a ROM command part way in.** `basic_loadm_exec` puts the text pointer
   at the name, pushes `$A545` (EXEC's `JMP [$9D]`) as the return address, and goes
   to `$CFC3`, LOADM after its `M` **[T]**. No step of ours waits for it, so a
