@@ -72,7 +72,8 @@ the last it starts again from the first.
 | `LOAD` `MERGE` `LOADM` | Files of any size | As on a floppy |
 | `SAVE` `SAVEM` | An ordinary file. One it replaces goes to the trash | As on a floppy: the old one is gone |
 | `SAVE` | Saves again to the program file last loaded or saved, and says which: see below | The same |
-| `OPEN"I"` `OPEN"O"`, with `PRINT#` `INPUT#` and so on | Ordinary files of any size | As on a floppy |
+| `OPEN"I"` `OPEN"O"`, with `PRINT#` `INPUT#` and so on | Ordinary files of any size, up to 15 open at once (`FILES 15` first) | As on a floppy |
+| `OPEN"A",#1,"LOG"` | Adds to the end of a file, or starts one. Ours: Disk BASIC has no such mode | `?FM ERROR` |
 | `KILL"X.BAS"` | To the trash. `KILL"*.BAK"` says how many and asks first | Gone at once; no `*` |
 | `RENAME"A.BAS" TO "B.BAS"` | Renames, and moves: `TO "GAMES"` puts it in that folder. Folders too | Renames |
 | `COPY"A.BAS" TO "B.BAS"` | A second one. `TO "GAMES"` or `TO 1` keeps the name. `COPY"*" TO "GAMES"` says how many and asks first | The same |
@@ -150,6 +151,7 @@ Nothing empties it by itself.
 | `?NE` | No such file, or no such folder |
 | `?AE` | That name is taken: `COPY`, `RENAME` and `MKDIR` never write over anything |
 | `?AO` | In use: a file is open, or a drive holds that disk or folder |
+| `?FM` | The wrong kind of file for that command. Also `OPEN"A"` inside a `.DSK` |
 | `?WP` | Locked: in a folder locked with **W** in **F12**, or a read-only file. Also `OPEN"D"` in a folder, which cannot be done yet |
 | `?FN` | A name that cannot be used there, such as a long one going into a `.DSK` |
 | `?DF` | No room on the disk or card |

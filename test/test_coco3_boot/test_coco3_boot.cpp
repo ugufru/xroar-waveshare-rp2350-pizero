@@ -1125,7 +1125,7 @@ static int ld_read(void *f, uint32_t off, uint8_t *out, int n) {
 }
 static void ld_close(void *) { g_ld_opens--; }
 // Writing: a finished file joins g_mem, over one of the same name.
-struct ld_out { char path[96]; uint8_t *data; int n; };
+struct ld_out { char path[96]; uint8_t *data; int n; bool add; };
 static bool g_ld_lock;
 static int g_ld_room, g_ld_replaced, g_ld_dropped;
 static bool ld_locked(const char *p) { return g_ld_lock && brw_inside("0:/coco", p); }
@@ -1133,6 +1133,13 @@ static void *ld_create(const char *p, uint8_t *) {
     struct ld_out *o = (struct ld_out *)calloc(1, sizeof *o);
     snprintf(o->path, sizeof o->path, "%s", p);
     o->data = (uint8_t *)malloc(260000); g_ld_opens++;
+    return o;
+}
+static void *ld_append(const char *p, uint32_t *size, uint8_t *) {
+    const struct memfile *m = ld_at(p);
+    struct ld_out *o = (struct ld_out *)ld_create(p, NULL);
+    memcpy(o->data, m->data, m->size);
+    *size = m->size; o->n = (int)m->size; o->add = true;
     return o;
 }
 static bool ld_write(void *f, const uint8_t *in, int n) {
@@ -1146,14 +1153,14 @@ static bool ld_finish(void *f, bool keep) {
     g_ld_opens--;
     if (!keep) { g_ld_dropped++; free(o->data); free(o); return true; }
     struct memfile *m = (struct memfile *)ld_at(o->path);
-    if (m) { g_ld_replaced++; m->data = o->data; m->size = (uint32_t)o->n; }
+    if (m) { g_ld_replaced += !o->add; m->data = o->data; m->size = (uint32_t)o->n; }
     else mem_add(o->path, o->data, (uint32_t)o->n);
     return true;
 }
 static bool ld_writing(void *f, const char *p) { return !strcasecmp(((struct ld_out *)f)->path, p); }
 static const char *in_path(unsigned d);
 static const struct decbs_card k_ld = { ld_folder, { ld_is_file, ld_is_folder, ld_first }, ld_open, ld_read, ld_close,
-    ld_locked, ld_create, ld_write, ld_finish, ld_writing, in_path };
+    ld_locked, ld_create, ld_write, ld_finish, ld_writing, in_path, ld_append };
 static bool ld_routine(struct basic_ctx *c) { return decbs_routine(&g_ld, c); }
 // PIZERO-356: KILL's steps. Names in g_kf are what a folder holds.
 static char g_kf[12][16];
@@ -1587,6 +1594,38 @@ static void test_folder_files(void) {
     printf("  WRITE#: %.10s\n", (const char *)m->data);
     TEST_ASSERT_EQUAL_INT(0, memcmp(m->data, "\"A\", 1", 6));
     TEST_ASSERT_NOT_NULL(ld_at("0:/coco/SCORES.DAT"));
+    // PIZERO-354: add to the end. 1600 bytes, past the 256 byte buffer and back.
+    uint32_t was = ld_at("0:/coco/SCORES.DAT")->size;
+    int replaced = g_ld_replaced;
+    type("NEW\n10 OPEN\"A\",#1,\"SCORES\":PRINT\"B\"LOF(1)\n20 FOR I=101 TO 200:PRINT#1,I;\"POINTS\":NEXT:CLOSE\n30 N=0:OPEN\"I\",#1,\"SCORES\"\n"
+         "40 IF EOF(1) THEN 60\n50 LINEINPUT#1,A$:N=N+1:GOTO 40\n60 CLOSE:PRINT\"N\"N;A$:PRINT\"END\"\n");
+    ld_do("RUN", "END", 600);
+    SEES("N 200  200 POINTS"); SEES("B 5");
+    m = ld_at("0:/coco/SCORES.DAT");
+    TEST_ASSERT_EQUAL_UINT32(was + 1200, m->size);             // " 101 POINTS" and CR: 12 each
+    TEST_ASSERT_EQUAL_INT(replaced, g_ld_replaced);
+    ld_do("OPEN\"A\",#1,\"BRANDNEW\":PRINT#1,\"HI\":CLOSE", "OK", 60);
+    m = ld_at("0:/coco/BRANDNEW.DAT");
+    TEST_ASSERT_NOT_NULL(m); TEST_ASSERT_EQUAL_UINT32(3, m->size);
+    ld_do("OPEN\"A\",#1,\"BRANDNEW\":CLOSE", "OK", 60); TEST_ASSERT_EQUAL_UINT32(3, ld_at("0:/coco/BRANDNEW.DAT")->size);
+    ld_do("OPEN\"A\",#1,\"/COCO/BRANDNEW\":PRINT#1,\"YO\":CLOSE", "OK", 60);
+    TEST_ASSERT_EQUAL_INT(0, memcmp(ld_at("0:/coco/BRANDNEW.DAT")->data, "HI\rYO\r", 6));
+    ld_do("OPEN\"A\",#1,\"SCORES\":OPEN\"A\",#2,\"SCORES\"", "?AO ERROR", 60);
+    ld_do("OPEN\"A\",#1,\"SCO*\"", "?FN ERROR", 60);
+    g_ld_lock = true;  ld_do("OPEN\"A\",#1,\"SCORES\"", "?WP ERROR", 60);  g_ld_lock = false;
+    g_ld_room = (int)was + 1300;                           // the card fills: as it was
+    ld_do("OPEN\"A\",#1,\"SCORES\":FOR I=1 TO 99:PRINT#1,I:NEXT:CLOSE", "?DF ERROR", 90);
+    TEST_ASSERT_EQUAL_UINT32(was + 1200, ld_at("0:/coco/SCORES.DAT")->size);
+    g_ld_room = 60000;
+    g_ld_here = NULL;                                      // in a disk the ROM has no such mode
+    ld_do("OPEN\"A\",#1,\"SCORES\"", "?FM ERROR", 60);
+    g_ld_here = "0:/coco";
+    // All that Disk BASIC allows, at once.
+    type("NEW\n5 CLEAR 500:DIM N$(15)\n10 FOR I=1 TO 15:N$=\"MANY\"+CHR$(64+I):OPEN\"O\",#I,N$:NEXT\n20 FOR I=1 TO 15:PRINT#I,I*I:NEXT:CLOSE\n"
+         "30 FOR I=1 TO 15:N$=\"MANY\"+CHR$(64+I):OPEN\"I\",#I,N$:NEXT\n40 S=0:FOR I=1 TO 15:INPUT#I,A:S=S+A:NEXT:CLOSE:PRINT\"SUM\"S\n");
+    ld_do("FILES 15", "OK", 60);
+    ld_do("RUN", "SUM 1240", 400);
+    TEST_ASSERT_EQUAL_INT(0, g_ld_opens);
     int files = g_nmem, dropped = g_ld_dropped;
     ld_do("OPEN\"O\",#1,\"SCORES\":OPEN\"I\",#2,\"SCORES\"", "?AO ERROR", 60);
     ld_do("SAVE\"NOPE/LONG NAME\"", "?NE ERROR", 60);
@@ -2015,6 +2054,7 @@ static void test_zero_forth(void) {
 int main(int, char **) {
     UNITY_BEGIN();
     if (getenv("ONLY_TAB")) { RUN_TEST(test_tab); return UNITY_END(); }
+    if (getenv("ONLY_FILES")) { RUN_TEST(test_folder_files); return UNITY_END(); }
     if (getenv("ONLY_ZERO")) { RUN_TEST(test_zero_lib); RUN_TEST(test_zero_forth); return UNITY_END(); }
     RUN_TEST(test_row_skip);
     RUN_TEST(test_boots_to_ok);

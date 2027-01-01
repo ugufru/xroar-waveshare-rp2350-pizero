@@ -4,6 +4,7 @@
 // ROM is docs/decb-file-routines.md.
 //
 // LOAD, RUN, MERGE, LOADM, SAVE, SAVEM, OPEN "I" and OPEN "O" stay the ROM's.
+// OPEN "A", to add to the end, is ours: the ROM has no such mode (PIZERO-354).
 // Below them, when the
 // name leads to a folder, these do the disk's part instead:
 //   $C952  the name parser, with the typed string worked out
@@ -13,7 +14,8 @@
 //   $CB04  close
 //   $CE39  LOF
 // A file being written has a temporary name until it is closed; then the one it
-// replaces goes to the trash. None counts granules, so a file can be any size. The made-up floppy
+// replaces goes to the trash. One being added to is written in place, and cut
+// back to its old length if that fails. None counts granules, so a file can be any size. The made-up floppy
 // (dir_drive.h) still answers programs that read sectors, and commands not
 // handled here.
 
@@ -58,6 +60,8 @@ struct decbs_card {
     bool (*finish)(void *f, bool keep);
     bool (*writing)(void *f, const char *path);     // is that what create was given?
     const char *(*holds)(unsigned drive);           // the folder or disk image in it, or NULL
+    // Start writing at the end of path, which is there. Then as create's.
+    void *(*append)(const char *path, uint32_t *size, uint8_t *err);
 };
 
 struct decbs_file { uint16_t fcb; uint8_t drive; bool out, bad; void *f; uint32_t size, at; };
@@ -159,6 +163,18 @@ static inline uint8_t decbs_create(struct decbs *s, struct decbs_file *f, const 
     return f->f ? 0 : err;
 }
 
+// Open to add to the end. A file that is not there is a new one.
+static inline uint8_t decbs_append(struct decbs *s, struct decbs_file *f, const char *here, char *path, size_t n) {
+    if (strpbrk(s->name, "*?") || !fnm_find(&s->card->names, here ? here : BRW_ROOT, s->name, s->ext, path, n))
+        return decbs_create(s, f, here, path, n);
+    if (s->card->locked(path)) return DECBS_E_WP;
+    if (decbs_writing(s, path)) return BASIC_E_AO;
+    uint8_t err = BASIC_E_IO;
+    f->f = s->card->append(path, &f->size, &err);
+    f->out = true; f->bad = false;
+    return f->f ? 0 : err;
+}
+
 static inline void decbs_fcb(struct decbs_file *f, struct basic_ctx *c, uint16_t fcb, uint8_t drive, uint8_t type) {
     f->fcb = fcb; f->drive = drive; f->at = 0;
     for (int i = 0; i < 25; i++) c->poke((uint16_t)(fcb + i), 0);
@@ -209,18 +225,19 @@ static inline bool decbs_open(struct decbs *s, struct basic_ctx *c) {
     s->named = false;
     const char *here = s->card->folder(s->drive);
     uint8_t mode = c->peek(c->s);
-    if (mode != 'I' && mode != 'O') {
+    if (mode != 'I' && mode != 'O' && mode != 'A') {
         if (here) return false;                             // records: not yet, the ROM says ?WP
         basic_error(c, DECBS_E_FN);                         // the stand-in must not reach a disk
         return true;
     }
     for (auto &e : s->file) if (!e.f) { f = &e; break; }
     char path[BRW_PATH_MAX];
-    if (f && mode == 'O') {
-        uint8_t e = decbs_create(s, f, here, path, sizeof path);
+    if (f && mode != 'I') {
+        uint8_t e = mode == 'O' ? decbs_create(s, f, here, path, sizeof path) : decbs_append(s, f, here, path, sizeof path);
         if (e) { basic_error(c, e); return true; }
         decbs_note_path(s, path);
         decbs_fcb(f, c, fcb, s->drive, 0x20);
+        f->at = f->size;                                    // 0 for a new one
         basic_done(c);
         return true;
     }

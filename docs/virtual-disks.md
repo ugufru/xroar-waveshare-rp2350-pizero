@@ -111,6 +111,10 @@ Ours alone: `CD`, `MKDIR`, `RMDIR`, `INFO`, `RESTART`, `EDIT` with a name, and `
 - **A save has a temporary name until it is complete.** Then the file it replaces is moved to
   `/coco/trash`, and it gets its own name. A power cut leaves the old file, whole, though
   just possibly only in the trash.
+- **`OPEN"A"` writes onto the end of the file itself**, so it is quick however long the file
+  is. The card keeps the old length until the file is closed: a power cut should leave it as
+  it was (not tried). If the card fills, or the machine is reset or switched, it is cut back to
+  that length. After any other error BASIC closes its files, and what was added stays.
 - **Nothing is written to a disk image behind Disk BASIC's back while it has files open
   there.** It keeps its own copy of the FAT in memory, and the two would disagree. `EDIT` then
   only shows, and `COPY` says `?AO ERROR`. With none open it reads the FAT again.

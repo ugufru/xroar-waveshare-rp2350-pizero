@@ -146,7 +146,7 @@ own file commands no longer go through it.
 4. **PIZERO-372** going into a `.DSK`, and **PIZERO-369** `RUN` anything: built.
 5. **PIZERO-352** `SAVE` and **353** `SAVEM`: built, with `OPEN "O"`.
 6. **PIZERO-356** `KILL`, **357** `RENAME`, **358** `COPY`, **366** `MKDIR` and `RMDIR`: built.
-7. **PIZERO-354**, sequential files, built except append; **355**, record files.
+7. **PIZERO-354**, sequential files, built; **355**, record files.
 8. **PIZERO-373** start in a folder, **367** `DRIVE n,"X"` (built), **361** and **360** the leftovers.
 
 The card first. A USB drive (PIZERO-78) can use the same design later. OS-9 and the

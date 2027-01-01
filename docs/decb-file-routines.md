@@ -7,6 +7,8 @@ changed. **Built and run on the board** (`src/decb_steps.h`, PIZERO-350 to 354 a
 364): the name parser, open for input and output, refill, flush, close and LOF.
 **Not needed after all:** the DIR, KILL, RENAME and COPY rows below. Those are
 taken as whole commands instead ([`basic-commands.md`](basic-commands.md)).
+**Added:** mode `A`, to add to the end (PIZERO-354). The ROM passes any letter on to
+`$C48D` and only refuses it after the address where we step in.
 **Not built:** direct files (PIZERO-355) and FREE (PIZERO-360). The whole picture
 is in [`virtual-disks.md`](virtual-disks.md).
 

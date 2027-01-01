@@ -2066,7 +2066,7 @@ extern "C" int coco_boot_kill(const char *here, const char *name, bool *for_good
     return *count ? 0 : BASIC_E_NE;
 }
 
-struct ff_out { FIL f; char path[BRW_PATH_MAX]; };
+struct ff_out { FIL f; char path[BRW_PATH_MAX]; bool add; uint32_t was; };   // add: in place, from was on
 
 static void *ff_create(const char *path, uint8_t *err) {
     coco_boot_keep(nullptr, nullptr, 0);
@@ -2075,6 +2075,7 @@ static void *ff_create(const char *path, uint8_t *err) {
     *err = 0;
     if (!o || !fi) *err = BASIC_E_OM;
     else {
+        o->add = false;
         strcpy(o->path, path);
         FRESULT fr = f_stat(path, fi);
         if (fr == FR_OK) {
@@ -2102,6 +2103,29 @@ static void *ff_create(const char *path, uint8_t *err) {
     return o;
 }
 
+// PIZERO-354: the card keeps the old length until the file is closed, so a
+// power cut leaves it as it was.
+static void *ff_append(const char *path, uint32_t *size, uint8_t *err) {
+    coco_boot_keep(nullptr, nullptr, 0);
+    struct ff_out *o = (struct ff_out *)malloc(sizeof *o);
+    if (!o) { *err = BASIC_E_OM; return nullptr; }
+    FRESULT fr = f_open(&o->f, path, FA_WRITE | FA_OPEN_EXISTING);
+    if (fr == FR_OK) {
+        o->add = true;
+        o->was = *size = (uint32_t)f_size(&o->f);
+        strcpy(o->path, path);
+        if ((fr = f_lseek(&o->f, o->was)) == FR_OK) {
+            Serial.printf("[file] add to %s, %lu bytes\r\n", path, (unsigned long)o->was);
+            return o;
+        }
+        f_close(&o->f);
+    }
+    *err = fr == FR_DENIED ? (uint8_t)DECBS_E_WP : fr == FR_LOCKED ? (uint8_t)BASIC_E_AO : (uint8_t)BASIC_E_IO;
+    Serial.printf("[file] cannot add to %s: %s\r\n", path, FRESULT_str(fr));
+    free(o);
+    return nullptr;
+}
+
 static bool ff_write(void *f, const uint8_t *in, int n) {
     UINT did = 0;
     return f_write(&((struct ff_out *)f)->f, in, (UINT)n, &did) == FR_OK && did == (UINT)n;
@@ -2109,6 +2133,14 @@ static bool ff_write(void *f, const uint8_t *in, int n) {
 
 static bool ff_finish(void *f, bool keep) {
     struct ff_out *o = (struct ff_out *)f;
+    if (o->add) {
+        bool ok = keep || (f_lseek(&o->f, o->was) == FR_OK && f_truncate(&o->f) == FR_OK);
+        unsigned long n = (unsigned long)f_size(&o->f);
+        if (f_close(&o->f) != FR_OK) ok = false;
+        Serial.printf("[file] %s %s, %lu bytes\r\n", !ok ? "CANNOT FINISH" : keep ? "added to" : "put back", o->path, n);
+        free(o);
+        return ok;
+    }
     char tmp[BRW_PATH_MAX + 4];
     tmp_path_for(o->path, tmp, sizeof tmp);
     unsigned long n = (unsigned long)f_size(&o->f);
@@ -2128,7 +2160,7 @@ static bool ff_finish(void *f, bool keep) {
 static bool ff_writing(void *f, const char *path) { return !strcasecmp(((struct ff_out *)f)->path, path); }
 
 const struct decbs_card coco_boot_files = { ff_folder, { ff_is_file, ff_is_folder, ff_first }, ff_open, ff_read, ff_close,
-    ff_locked, ff_create, ff_write, ff_finish, ff_writing, coco_boot_drive_path };
+    ff_locked, ff_create, ff_write, ff_finish, ff_writing, coco_boot_drive_path, ff_append };
 
 // ---- COPY and RENAME (PIZERO-357, 358, copy_command.h) ----
 
