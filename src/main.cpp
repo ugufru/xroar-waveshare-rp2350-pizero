@@ -1749,7 +1749,7 @@ static uint8_t zero_ask(uint8_t cmd) {
     switch (cmd) {
     case ZP_MACHINE: { bool plus = s->machine == MACH_COCOZERO || s->machine == MACH_COCO2PLUS; return (uint8_t)((IS_COCO3() ? 2 : 0) + plus); }
     case ZP_RAM:       return IS_COCO3() ? 8 : 4;                           // 16K blocks
-    case ZP_HAS_FILES: return 0x01 | 0x04 | 0x08;                           // read, folders, inside a .DSK; no writing yet
+    case ZP_HAS_FILES: return 0x01 | 0x02 | 0x04 | 0x08;                    // read, write, folders, reading inside a .DSK
     case ZP_HAS_SOUND: return (uint8_t)((s->sn76489 ? 1 : 0) | (s->coco_psg ? 2 : 0) | (s->symphony12 ? 4 : 0) | (s->orchestra90 ? 8 : 0));
     case ZP_HAS_MIDI:  return (uint8_t)((s->midi_pak ? 1 : 0) | (midi_connected() ? 2 : 0));
     case ZP_HAS_CLOCK: return coco_boot_clock_text(t, sizeof t, nullptr, 0) ? 1 : 0;
@@ -3569,10 +3569,11 @@ void loop() {
         if (was) frames_z++;
         zf_frame(&g_zf, zp, (uint32_t)next_us, [] { return (uint32_t)micros(); });
         if (was && !zp->active)
-            Serial.printf("[zero] command %02x %s: result %u, %lu bytes, %lu frames | us %lu %lu %lu %lu %lu %lu over %u\r\n", zp->job.cmd, zp->job.name,
+            Serial.printf("[zero] command %02x %s: result %u, %lu bytes, %lu frames | us %lu %lu %lu %lu %lu %lu %lu %lu %lu over %u\r\n", zp->job.cmd, zp->job.name,
                           (unsigned)zp->last_result, (unsigned long)zp->job.moved, (unsigned long)frames_z,
                           (unsigned long)g_zf.worst[0], (unsigned long)g_zf.worst[1], (unsigned long)g_zf.worst[2],
-                          (unsigned long)g_zf.worst[3], (unsigned long)g_zf.worst[4], (unsigned long)g_zf.worst[5], g_zf.over);
+                          (unsigned long)g_zf.worst[3], (unsigned long)g_zf.worst[4], (unsigned long)g_zf.worst[5],
+                          (unsigned long)g_zf.worst[6], (unsigned long)g_zf.worst[7], (unsigned long)g_zf.worst[8], g_zf.over);
     }
 #ifdef CARD_BENCH
     if (g_card_bench_request) {

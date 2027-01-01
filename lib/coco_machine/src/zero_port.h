@@ -22,12 +22,14 @@ enum {  // below $80 a command asks; $01-$3F answer one byte and take no request
     ZP_HAS_FILES = 0x20, ZP_HAS_SOUND = 0x21, ZP_HAS_MIDI = 0x22, ZP_HAS_CLOCK = 0x23,
     ZP_SPEED = 0x31, ZP_LATE = 0x32,
     ZP_CHART = 0x40, ZP_PROFILE = 0x41, ZP_REPORT = 0x42, ZP_TIME = 0x43,
-    ZP_STOP = 0x80, ZP_LOG = 0x83,
-    ZP_LOAD = 0x90, ZP_LIST = 0x92, ZP_STAT = 0x93,
+    ZP_STOP = 0x80, ZP_CLOSEALL = 0x81, ZP_LOG = 0x83,
+    ZP_LOAD = 0x90, ZP_SAVE = 0x91, ZP_LIST = 0x92, ZP_STAT = 0x93,
+    ZP_OPEN = 0x94, ZP_READ = 0x95, ZP_WRITE = 0x96, ZP_CLOSE = 0x97,
 };
 enum {  // results
     ZPE_OK = 0, ZPE_UNKNOWN, ZPE_NO_REQUEST, ZPE_BAD_REQUEST, ZPE_BUSY,
     ZPE_NOT_FOUND, ZPE_CARD, ZPE_TOO_BIG, ZPE_MORE, ZPE_STOPPED, ZPE_NO_MEMORY,
+    ZPE_PROTECTED, ZPE_FULL, ZPE_IN_USE,                    // PIZERO-401
 };
 
 // The CoCo's memory as the 6809 sees it at one moment.
@@ -37,6 +39,8 @@ struct zp_map {
     uint32_t top;                       // the first address of I/O (or a CoCo 3's $FE00)
     uint8_t *lo, *hi;                   // a CoCo 3's 128 KB, by physical address; else NULL
 };
+
+enum { ZP_FOR_READ = 0, ZP_FOR_WRITE, ZP_FOR_APPEND };     // OPEN: bits 1 and 2 of the options
 
 struct zp_host {
     void (*map)(struct zp_map *m);
@@ -48,9 +52,10 @@ struct zp_host {
 struct zp_job {                         // a transfer, or the request being answered
     uint8_t cmd;
     bool phys;
+    uint8_t mode, file;                 // OPEN's, and which open file
     char name[ZP_NAME];
     uint32_t buf, count, pos, moved;
-    uint8_t *status, *done[3];          // in the program's request
+    uint8_t *status, *done[3], *which;  // in the program's request
     struct zp_map map;
 };
 
@@ -59,19 +64,22 @@ struct zero_port {
     uint16_t request;
     uint8_t answer, last;
     uint8_t last_result;                // of the last transfer, for the log
+    bool closeall;                      // every open file is to be closed, before anything else
     bool active;                        // job is a transfer that has not ended
     uint32_t serial;                    // counts transfers started, stopped and reset
     struct zp_job job;
 };
 
-struct zp_command { uint8_t cmd; bool request, buffer, name, later; };
+// buffer: 1, to be filled; 2, to be read.
+struct zp_command { uint8_t cmd; bool request; uint8_t buffer; bool name, later; };
 static const struct zp_command k_zp_commands[] = {
     { ZP_VERSION_Q, 0, 0, 0, 0 }, { ZP_MACHINE, 0, 0, 0, 0 }, { ZP_RAM, 0, 0, 0, 0 },
     { ZP_HAS_FILES, 0, 0, 0, 0 }, { ZP_HAS_SOUND, 0, 0, 0, 0 }, { ZP_HAS_MIDI, 0, 0, 0, 0 },
     { ZP_HAS_CLOCK, 0, 0, 0, 0 }, { ZP_SPEED, 0, 0, 0, 0 }, { ZP_LATE, 0, 0, 0, 0 },
     { ZP_CHART, 1, 1, 0, 0 }, { ZP_PROFILE, 1, 1, 0, 0 }, { ZP_REPORT, 1, 1, 0, 1 }, { ZP_TIME, 1, 1, 0, 0 },
-    { ZP_STOP, 0, 0, 0, 0 }, { ZP_LOG, 1, 0, 1, 0 },
+    { ZP_STOP, 0, 0, 0, 0 }, { ZP_CLOSEALL, 0, 0, 0, 0 }, { ZP_LOG, 1, 0, 1, 0 },
     { ZP_LOAD, 1, 1, 1, 1 }, { ZP_LIST, 1, 1, 1, 1 }, { ZP_STAT, 1, 1, 1, 1 },
+    { ZP_SAVE, 1, 2, 1, 1 }, { ZP_OPEN, 1, 0, 1, 1 }, { ZP_READ, 1, 1, 0, 1 }, { ZP_WRITE, 1, 2, 0, 1 }, { ZP_CLOSE, 1, 0, 0, 1 },
 };
 static inline const struct zp_command *zp_find(uint8_t cmd) {
     for (const auto &c : k_zp_commands) if (c.cmd == cmd) return &c;
@@ -91,10 +99,15 @@ static inline uint8_t *zp_ram(const struct zp_map *m, bool phys, uint32_t a, uin
     uint8_t *p = m->wr[a >> 13];
     return p ? p + (a & 0x1FFF) : NULL;
 }
-static inline bool zp_all_ram(const struct zp_map *m, bool phys, uint32_t a, uint32_t n) {
+// The same to read from, which ROM will do for.
+static inline const uint8_t *zp_from(const struct zp_map *m, bool phys, uint32_t a, uint32_t *run) {
+    const uint8_t *p = zp_ram(m, phys, a, run);
+    return p || phys || a >= m->top || !m->rd[a >> 13] ? p : m->rd[a >> 13] + (a & 0x1FFF);
+}
+static inline bool zp_all_ram(const struct zp_map *m, bool phys, uint32_t a, uint32_t n, bool rom = false) {
     if (!n || n > (phys ? 0x20000u : 0x10000u)) return false;
     for (uint32_t run; n; a += run, n -= run) {
-        if (!zp_ram(m, phys, a, &run)) return false;
+        if (rom ? !zp_from(m, phys, a, &run) : !zp_ram(m, phys, a, &run)) return false;
         if (run > n) run = n;
     }
     return true;
@@ -137,6 +150,7 @@ static inline void zp_finish(struct zero_port *z, uint8_t result) {
 // The machine is being reset, or taken away: its memory is not touched.
 static inline void zp_reset(struct zero_port *z) {
     z->active = false;
+    z->closeall = true;
     z->serial++;
     z->request = 0;
     z->answer = z->last = 0;
@@ -152,12 +166,15 @@ static inline uint8_t zp_parse(struct zero_port *z, const struct zp_command *c, 
     uint32_t at = z->request;
     if (!zp_all_ram(&j->map, false, at, ZP_REQUEST)) return ZPE_BAD_REQUEST;
     for (int i = 0; i < ZP_REQUEST; i++) r[i] = *zp_ram(&j->map, false, at + (uint32_t)i, NULL);
-    if (r[0] != ZP_REQUEST || (r[1] & ~1) || r[21] || r[22] || r[23]) return ZPE_BAD_REQUEST;
+    if (r[0] != ZP_REQUEST || (r[1] & ~(c->cmd == ZP_OPEN ? 7 : 1)) || r[21] || r[22] || r[23]) return ZPE_BAD_REQUEST;
     j->phys = r[1] & 1;
+    j->mode = r[1] >> 1;
+    j->file = r[20];
+    if (j->mode > ZP_FOR_APPEND) return ZPE_BAD_REQUEST;
     j->buf = (uint32_t)r[6] << 16 | (uint32_t)r[7] << 8 | r[8];
     j->count = (uint32_t)r[9] << 16 | (uint32_t)r[10] << 8 | r[11];
     j->pos = (uint32_t)r[12] << 24 | (uint32_t)r[13] << 16 | (uint32_t)r[14] << 8 | r[15];
-    if (c->buffer && !zp_all_ram(&j->map, j->phys, j->buf, j->count)) return ZPE_BAD_REQUEST;
+    if (c->buffer && !zp_all_ram(&j->map, j->phys, j->buf, j->count, c->buffer == 2)) return ZPE_BAD_REQUEST;
     if (c->name) {
         uint32_t from = (uint32_t)r[2] << 8 | r[3];
         int k = 0, ch;
@@ -168,6 +185,7 @@ static inline uint8_t zp_parse(struct zero_port *z, const struct zp_command *c, 
         if (ch < 0 || !k) return ZPE_BAD_REQUEST;
     }
     j->status = zp_ram(&j->map, false, at + 19, NULL);
+    j->which = zp_ram(&j->map, false, at + 20, NULL);
     for (int i = 0; i < 3; i++) j->done[i] = zp_ram(&j->map, false, at + 16 + (uint32_t)i, NULL);
     return ZPE_OK;
 }
@@ -206,6 +224,7 @@ static inline uint8_t zp_command_now(struct zero_port *z, uint8_t cmd) {
     const struct zp_command *c = zp_find(cmd);
     if (!c) return ZPE_UNKNOWN;
     if (cmd == ZP_STOP) { zp_finish(z, ZPE_STOPPED); return ZPE_OK; }
+    if (cmd == ZP_CLOSEALL) { zp_finish(z, ZPE_STOPPED); z->closeall = true; return ZPE_OK; }
     if (!c->request) { z->answer = zp_ask(z, cmd); return ZPE_OK; }
     if (c->later) {
         if (z->active) return ZPE_BUSY;                 // and z->job is in use

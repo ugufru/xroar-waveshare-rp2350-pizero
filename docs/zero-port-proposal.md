@@ -94,17 +94,17 @@ instruction. **Later** means it runs while the program carries on.
 | `$42` | `REPORT` | Yes | Later | The text `INFO` prints: firmware, board, chip, card, memory | Built |
 | `$43` | `TIME` | Yes | At once | The date and time, 7 bytes: year (2), month, day, hour, minute, second. Approximate, and can be hours behind: the board has no clock of its own and starts from the newest file on the card | Built |
 | `$80` | `STOP` | No | At once | Abandons a transfer | Built |
-| `$81` | `CLOSEALL` | No | At once | Closes every file. One being written is forgotten, the old one kept | PIZERO-401 |
+| `$81` | `CLOSEALL` | No | At once | Closes every file. One being written is forgotten, the old one kept | Built |
 | `$82` | `RESTART` | Yes | At once | A cold start. It needs a request so that a stray store cannot do it. Can be switched off | PIZERO-403 |
 | `$83` | `LOG` | Yes | At once | Adds a line of text, the request's name, to the board's serial log | Built |
 | `$90` | `LOAD` | Yes | Later | A whole file into memory, by name | Built |
-| `$91` | `SAVE` | Yes | Later | Memory to a whole file, by name | PIZERO-401 |
+| `$91` | `SAVE` | Yes | Later | Memory to a whole file, by name | Built |
 | `$92` | `LIST` | Yes | Later | The next names matching a pattern, with size, date and whether each is a folder | Built |
 | `$93` | `STAT` | Yes | Later | One file's size and date | Built |
-| `$94` | `OPEN` | Yes | Later | Opens a file | PIZERO-401 |
-| `$95` | `READ` | Yes | Later | Part of an open file | PIZERO-401 |
-| `$96` | `WRITE` | Yes | Later | Part of an open file | PIZERO-401 |
-| `$97` | `CLOSE` | Yes | Later | A new file gets its name now | PIZERO-401 |
+| `$94` | `OPEN` | Yes | Later | Opens a file | Built |
+| `$95` | `READ` | Yes | Later | Part of an open file | Built |
+| `$96` | `WRITE` | Yes | Later | Part of an open file | Built |
+| `$97` | `CLOSE` | Yes | Later | A new file gets its name now | Built |
 | `$98` | `CHDIR` | Yes | Later | As `CD` | PIZERO-402 |
 | `$99` | `MKDIR` | Yes | Later | As `MKDIR` | PIZERO-402 |
 | `$9A` | `RMDIR` | Yes | Later | As `RMDIR` | PIZERO-402 |
@@ -152,7 +152,7 @@ WAIT    LDA     REQUEST+19      ; this request's own status
 | Bytes | Field |
 | --- | --- |
 | 0 | The request's length, 24 |
-| 1 | Options. Bit 0: the buffer is a CoCo 3 physical address |
+| 1 | Options. Bit 0: the buffer is a CoCo 3 physical address. For `OPEN`, bits 1 and 2: 0 to read, 1 to write a new file, 2 to add to the end |
 | 2-3 | Address of the name, ending in a zero byte |
 | 4-5 | Address of a second name, for rename |
 | 6-8 | Address of the buffer |
@@ -160,7 +160,7 @@ WAIT    LDA     REQUEST+19      ; this request's own status
 | 12-15 | Where in the file; all `$FF` means carry on from last time |
 | 16-18 | Filled in for you: how many bytes were moved |
 | 19 | Filled in for you: `$80` running, `0` done, anything else an error |
-| 20 | Which open file |
+| 20 | Which open file. `OPEN` fills it in, 1 to 4 |
 | 21-23 | Zero, kept for later |
 
 ### Results
@@ -179,7 +179,10 @@ In `$FF64` when a command is refused, and in byte 19 of the request when one wit
 | 7 | Too big: the buffer is full, and there was more |
 | 8 | `LIST`: the buffer is full; ask again, with the position all `$FF`, for the rest |
 | 9 | Stopped by `STOP` |
-| 10 | No memory left on the board |
+| 10 | No memory left on the board, or four files are open already |
+| 11 | Cannot be written: a folder locked in F12, a read-only file, or inside a disk image |
+| 12 | The card is full, or would not take it |
+| 13 | That file is in use: it is open, or a disk in a drive |
 
 ### What `LIST` and `STAT` give
 
@@ -193,6 +196,26 @@ after the last. `STAT` gives one entry and no zero.
 | 2-5 | Size |
 | 6-9 | Date and time as the card's file system keeps them; 0 inside a disk image |
 | 10- | The name, ending in a zero byte |
+
+### Writing, and open files
+
+`SAVE` writes the buffer as a whole file. For more than fits in memory, or to read a file a piece
+at a time: `OPEN`, then `READ` or `WRITE`, then `CLOSE`.
+
+- **Nothing is lost if it goes wrong.** A file being written has no name until `CLOSE`, or until
+  `SAVE` is done. What was there before goes to the trash then, and not sooner. If the card fills,
+  or the program gives `STOP` during a `SAVE`, or `CLOSEALL`, or the machine is reset, the new one is
+  forgotten and the old one is still there. Adding to the end writes in place, and is cut back to
+  the old length instead.
+- **Position all `$FF` carries on** from the last `READ` or `WRITE` of that file. Reading can start anywhere. Writing only
+  goes on: any position but the next is a bad request.
+- **`READ` gives what there is.** At the end of the file, fewer bytes than asked for, and then
+  none, with result 0.
+- **After result 12 the file is closed already.** `STOP` during a `WRITE` leaves it open, with as
+  much written as the request says.
+- **`SAVE` and `WRITE` can take their bytes from ROM.** The other commands need a buffer in RAM.
+- **A name to be written has no `*` or `?`**, and its folder must be there.
+- **Close files before ending a program.** One left open stays open until `CLOSEALL` or a reset.
 
 ### The rules
 
@@ -274,6 +297,11 @@ arrived identical to the original:
 | 40,130 bytes | A folder | 6 | 0 |
 | 55,730 bytes | A disk image that is not in a drive | 10 | 1 |
 | 40,130 bytes | The disk image in drive 0 | 12 to 13 | 1 |
+
+`SAVE` of 24,576 bytes to a folder took 5 frames, 2 of them late (2027-01-01, CoCo 3 and CoCo 2).
+Creating the file takes 10 to 14 ms and giving it its name 35 to 52 ms, so sound can break up
+there. Writing 2K takes about 4 ms. Saving while music plays is untried. The test is
+[`docs/zero-checks/zerosave.bas`](zero-checks/zerosave.bas).
 
 A disk image is slower, and by how much differs: reading 2K took 2.5 ms from one and 5.2 ms from
 the other. So each load learns from its own slowest read how much room to leave. A folder is the

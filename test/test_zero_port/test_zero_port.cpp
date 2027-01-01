@@ -49,6 +49,25 @@ static int c_read(void *h, uint32_t off, uint8_t *out, int n) {
     return n;
 }
 static void c_close(void *) { g_open--; }
+// Writing: one file kept at a time, k_wrote, with what it was called.
+struct co { char path[96]; uint8_t *d; uint32_t n; };
+static char k_wrote[96]; static uint8_t k_data[70000]; static uint32_t k_n, k_room;
+static int g_finished, g_forgot, g_writes, g_odd; static bool g_lock;
+static bool c_locked(const char *) { return g_lock; }
+static void *c_create(const char *p, uint8_t *) { co *o = new co; snprintf(o->path, 96, "%s", p); o->d = new uint8_t[70000]; o->n = 0; g_open++; return o; }
+static void *c_append(const char *p, uint32_t *size, uint8_t *err) {
+    co *o = (co *)c_create(p, err); const struct cf *c = cfind(p);
+    for (; o->n < c->size; o->n++) o->d[o->n] = byte_of(c->size, o->n);
+    *size = o->n; return o; }
+static bool c_write(void *h, const uint8_t *in, int n) {
+    co *o = (co *)h; g_writes++; if (n < 1 || o->n + (uint32_t)n > k_room) return false;
+    if ((o->n + (uint32_t)n) % 512) g_odd++;
+    memcpy(o->d + o->n, in, (size_t)n); o->n += (uint32_t)n; return true; }
+static bool c_finish(void *h, bool keep) {
+    co *o = (co *)h; g_open--;
+    if (keep) { strcpy(k_wrote, o->path); memcpy(k_data, o->d, o->n); k_n = o->n; g_finished++; } else g_forgot++;
+    delete[] o->d; delete o; return true; }
+static bool c_writing(void *h, const char *p) { return !strcasecmp(((co *)h)->path, p); }
 static struct decbs_card files;
 struct cd { char path[96]; int i; };
 static void *d_open(const char *p) { if (!c_folder(p)) return NULL; cd *d = new cd; snprintf(d->path, 96, "%s", p); d->i = 0; g_dirs++; return d; }
@@ -124,6 +143,8 @@ void setUp(void) {
     memset(&z, 0, sizeof z); z.host = &host;
     memset(&f, 0, sizeof f); f.card = &card;
     files.names = { c_file, c_folder, c_first }; files.open = c_open; files.read = c_read; files.close = c_close; files.holds = c_holds;
+    files.locked = c_locked; files.create = c_create; files.append = c_append; files.write = c_write; files.finish = c_finish; files.writing = c_writing;
+    k_wrote[0] = 0; k_n = 0; k_room = 65536; g_finished = g_forgot = g_writes = g_odd = 0; g_lock = false;
     memset(img, 0xFF, sizeof img);
     dsk_file(0, "ZED     MID", 57344 + 5, 0); dsk_file(1, "AIR     MID", 700, 1); dsk_file(9, "LAST    BIN", 256, 3);
     for (int s = 2; s < 9; s++) memset(img + (17 * 18 + 2) * 256 + 32 * s, 0, 32);     // deleted ones between
@@ -283,9 +304,67 @@ static void test_slow_image(void) {
     setUp(); n = slow_frames(2000, &over); TEST_ASSERT_LESS_THAN(1500, n);
     card.img_read = i_read;
 }
+static void test_save(void) {
+    for (int i = 0; i < 20000; i++) mem[BUF + i] = (uint8_t)(i * 11 + i / 256);
+    request("New Song.mid", BUF, 20000); TEST_ASSERT_EQUAL_HEX8(0, run(ZP_SAVE)); TEST_ASSERT_EQUAL_INT(20000, moved());
+    TEST_ASSERT_EQUAL_STRING("0:/coco/BACH/New Song.mid", k_wrote); TEST_ASSERT_EQUAL_INT(20000, k_n);
+    TEST_ASSERT_EQUAL_INT(0, memcmp(k_data, mem + BUF, 20000)); TEST_ASSERT_LESS_THAN(20, g_writes); TEST_ASSERT_EQUAL_INT(1, g_odd);
+    request("/COCO/ROM.BIN", 0xA000, 8192); TEST_ASSERT_EQUAL_HEX8(0, run(ZP_SAVE)); TEST_ASSERT_EQUAL_HEX8(0x39, k_data[8191]);      // ROM can be saved
+    request("BIG", 0x70000, 0x10000, 0, true); TEST_ASSERT_EQUAL_HEX8(0, run(ZP_SAVE)); TEST_ASSERT_EQUAL_INT(0x10000, k_n);
+    g_finished = 0;
+    request("B2.MID", BUF, 10); g_lock = true; TEST_ASSERT_EQUAL_HEX8(ZPE_PROTECTED, run(ZP_SAVE)); g_lock = false;
+    request("1:AIR.MID", BUF, 10); TEST_ASSERT_EQUAL_HEX8(ZPE_PROTECTED, run(ZP_SAVE));                  // in a disk image
+    request("B*.MID", BUF, 10); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, run(ZP_SAVE));
+    request("B2.MID", BUF, 10, 5); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, run(ZP_SAVE));
+    request("/COCO/NOPE/X", BUF, 10); TEST_ASSERT_EQUAL_HEX8(ZPE_NOT_FOUND, run(ZP_SAVE));
+    request("/COCO/BACH", BUF, 10); TEST_ASSERT_EQUAL_HEX8(ZPE_NOT_FOUND, run(ZP_SAVE));                 // a folder
+    request("B2.MID", BUF, 0); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, run(ZP_SAVE));
+    request("B2.MID", 0xFDFF, 2); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, run(ZP_SAVE));                 // not from the I/O page
+    TEST_ASSERT_EQUAL_INT(0, g_forgot);
+    k_room = 5000; request("B2.MID", BUF, 20000); TEST_ASSERT_EQUAL_HEX8(ZPE_FULL, run(ZP_SAVE)); TEST_ASSERT_EQUAL_INT(1, g_forgot); k_room = 65536;
+    request("B2.MID", BUF, 20000); give(ZP_SAVE); for (int i = 0; i < 5; i++) zf_step(&f, &z, 16000);
+    give(ZP_STOP); zf_step(&f, &z, 16000); TEST_ASSERT_EQUAL_HEX8(ZPE_STOPPED, mem[REQ + 19]); TEST_ASSERT_EQUAL_INT(2, g_forgot);
+    TEST_ASSERT_EQUAL_INT(0, g_finished);
+}
+static uint8_t opened(const char *name, int mode) { request(name, 0, 0); mem[REQ + 1] = (uint8_t)(mode << 1); uint8_t e = run(ZP_OPEN); return e ? (uint8_t)(0x80 | e) : mem[REQ + 20]; }
+static uint8_t with(uint8_t cmd, uint8_t h, uint32_t n, uint32_t pos = ZP_ON) { request("", BUF, n, pos); mem[REQ + 20] = h; return run(cmd); }
+static void test_open_files(void) {
+    uint8_t a = opened("B2.MID", 0), b = opened("1:AIR.MID", 0);
+    TEST_ASSERT_EQUAL_HEX8(1, a); TEST_ASSERT_EQUAL_HEX8(2, b);
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_READ, a, 1000)); loaded(57000, mem + BUF, 1000);
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_READ, b, 300)); loaded(700, mem + BUF, 300);                       // each has its own place
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_READ, a, 1000)); TEST_ASSERT_EQUAL_INT(1000, moved()); loaded(57000, mem + BUF, 1000, 1000);
+    request("A1.MID", BUF, 1000); TEST_ASSERT_EQUAL_HEX8(0, run(ZP_LOAD));                               // with files open
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_READ, b, 1000)); TEST_ASSERT_EQUAL_INT(400, moved()); loaded(700, mem + BUF, 400, 300);
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_READ, b, 1000)); TEST_ASSERT_EQUAL_INT(0, moved());                // the end
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_READ, a, 10, 56995)); TEST_ASSERT_EQUAL_INT(5, moved()); loaded(57000, mem + BUF, 5, 56995);
+    TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_READ, a, 10, 57001)); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_WRITE, a, 10));
+    TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_READ, 0, 10)); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_READ, 3, 10)); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_READ, 200, 10));
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_CLOSE, a, 0)); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_CLOSE, a, 0)); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_READ, a, 10));
+    a = opened("OUT.DAT", 1); TEST_ASSERT_EQUAL_HEX8(1, a);
+    memset(mem + BUF, 1, 700); TEST_ASSERT_EQUAL_HEX8(0, with(ZP_WRITE, a, 700)); memset(mem + BUF, 2, 3000); TEST_ASSERT_EQUAL_HEX8(0, with(ZP_WRITE, a, 3000, 700));
+    TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_WRITE, a, 10, 0)); TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_READ, a, 10));
+    TEST_ASSERT_EQUAL_HEX8(0x80 | ZPE_IN_USE, opened("OUT.DAT", 1)); TEST_ASSERT_EQUAL_STRING("", k_wrote);   // no name yet
+    TEST_ASSERT_EQUAL_HEX8(0, with(ZP_CLOSE, a, 0)); TEST_ASSERT_EQUAL_INT(3700, k_n); TEST_ASSERT_EQUAL_HEX8(1, k_data[699]); TEST_ASSERT_EQUAL_HEX8(2, k_data[700]);
+    a = opened("A1.MID", 2); TEST_ASSERT_EQUAL_HEX8(0x80 | ZPE_IN_USE, opened("A1.MID", 0));
+    memset(mem + BUF, 9, 5); TEST_ASSERT_EQUAL_HEX8(0, with(ZP_WRITE, a, 5)); TEST_ASSERT_EQUAL_HEX8(0, with(ZP_CLOSE, a, 0));
+    TEST_ASSERT_EQUAL_INT(305, k_n); TEST_ASSERT_EQUAL_HEX8(byte_of(300, 299), k_data[299]); TEST_ASSERT_EQUAL_HEX8(9, k_data[304]);
+    a = opened("NEW.LOG", 2); TEST_ASSERT_EQUAL_HEX8(0, with(ZP_CLOSE, a, 0)); TEST_ASSERT_EQUAL_INT(0, k_n);   // not there: a new one, and empty
+    a = opened("FULL", 1); k_room = 1000; TEST_ASSERT_EQUAL_HEX8(ZPE_FULL, with(ZP_WRITE, a, 2000)); k_room = 65536;
+    TEST_ASSERT_EQUAL_HEX8(ZPE_BAD_REQUEST, with(ZP_CLOSE, a, 0)); TEST_ASSERT_EQUAL_INT(1, g_forgot);
+    request("A1.MID", 0, 0); mem[REQ + 1] = 6; refused(ZPE_BAD_REQUEST, ZP_OPEN);
+    request("A1.MID", BUF, 9); mem[REQ + 1] = 2; refused(ZPE_BAD_REQUEST, ZP_LOAD);                       // OPEN's bits only for OPEN
+    TEST_ASSERT_EQUAL_HEX8(0x80 | ZPE_NOT_FOUND, opened("NOPE", 0));
+    opened("A1.MID", 0); opened("A1.MID", 0); opened("X", 1);                                            // b is still open: four
+    TEST_ASSERT_EQUAL_HEX8(0x80 | ZPE_NO_MEMORY, opened("A1.MID", 0)); TEST_ASSERT_EQUAL_HEX8(0x80 | ZPE_NO_MEMORY, opened("Y", 1));
+    k_wrote[0] = 0; give(ZP_CLOSEALL); request("A1.MID", 0, 0); TEST_ASSERT_EQUAL_HEX8(0, run(ZP_OPEN)); TEST_ASSERT_EQUAL_HEX8(1, mem[REQ + 20]);   // straight after
+    TEST_ASSERT_EQUAL_STRING("", k_wrote); TEST_ASSERT_EQUAL_INT(1, g_open);
+    opened("X", 1); request("", BUF, 9000, ZP_ON); mem[REQ + 20] = 2; give(ZP_WRITE); zf_step(&f, &z, 16000); zf_step(&f, &z, 16000); give(ZP_STOP);   // stopped, and carried on
+    uint32_t n = moved(); TEST_ASSERT_TRUE(n > 0 && n < 9000); TEST_ASSERT_EQUAL_HEX8(0, with(ZP_WRITE, 2, 10, n)); TEST_ASSERT_EQUAL_HEX8(0, with(ZP_CLOSE, 2, 0)); TEST_ASSERT_EQUAL_INT(n + 10, k_n);
+}                                                           // tearDown: a reset closes the rest
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_signature_and_questions); RUN_TEST(test_blocks); RUN_TEST(test_refusals); RUN_TEST(test_load); RUN_TEST(test_image);
-    RUN_TEST(test_list); RUN_TEST(test_stat); RUN_TEST(test_one_at_a_time_and_stop); RUN_TEST(test_time); RUN_TEST(test_slow_image);
+    RUN_TEST(test_list); RUN_TEST(test_stat); RUN_TEST(test_one_at_a_time_and_stop); RUN_TEST(test_time); RUN_TEST(test_slow_image); RUN_TEST(test_save); RUN_TEST(test_open_files);
     return UNITY_END();
 }

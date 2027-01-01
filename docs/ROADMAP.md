@@ -127,17 +127,18 @@ the BASIC prompt), and `PIZERO-271` and `273` (the cartridge and the file list
 out of static RAM) checked on the board. Found on the way and fixed: `PIZERO-417`,
 a bank-switched cartridge that does not fit, started from a CoCo 2.
 
-Now, in the order of `roadmap.jsonl`: `PIZERO-113` (pull the power during a write) and `PIZERO-401` (saving
-through the Zero port).
+Now, in the order of `roadmap.jsonl`: `PIZERO-113` (pull the power during a write:
+simulated, and the fault it found is fixed, `418`; real cuts wait on a spare card), then the MIDI work
+(`339`, `318`).
 
 ## The Zero port (first piece built 2026-12-31)
 
 Four registers at `$FF64-$FF67` through which a program asks what the machine
 can do and uses the card by file name, without BASIC or a floppy
 ([`zero-port-proposal.md`](zero-port-proposal.md), `PIZERO-72`). Done: the
-questions, LIST, STAT and LOAD, disk images included (`396` to `399`), and the
-library, kept in the `coco` project (`400`). `gmplay` plays its songs through it.
-Next: `401` (saving, open files), `402` (folders, RENAME, DELETE), `403`
+questions, LIST, STAT and LOAD, disk images included (`396` to `399`), saving and
+open files (`401`), and the library, kept in the `coco` project (`400`). `gmplay` plays its songs through it.
+Next: `402` (folders, RENAME, DELETE), `403`
 (RESTART); then `405` (LOAD while music plays, when a program needs it) and `404`
 (a SID by commands, deferred).
 
