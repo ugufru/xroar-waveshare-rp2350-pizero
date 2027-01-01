@@ -26,6 +26,7 @@
 #include "../../src/copy_command.h"
 #include "../../src/folder_command.h"
 #include "../../src/info_command.h"
+#include "../../src/tab_complete.h"
 #include "../../src/run_command.h"
 #include "../../src/drive_command.h"
 #include "../../src/save_command.h"
@@ -1285,15 +1286,18 @@ static int k_start(int id, struct basic_ctx *c) {
 static bool k_step(struct basic_ctx *c) { bool on = txtc_step(&g_kt, c); if (!on) g_krom = g_kt.rom; return on; }
 static void k_cancel(void) { copy_abort(&g_cp); info_end(&g_in); }
 static const struct basic_word k_kwords[] = { { "\xD2", 1 }, { "\xD6", 2 }, { "\xDE", 3 }, { "MKDIR", 4 }, { "RMDIR", 5 }, { "\x8E", 6 }, { "INFO", 7 }, { "\xCF", 8 }, { "\xD8", 9 }, { "\x96", 10 }, { "\x97", 11 } };
-static const struct basic_commands k_ldc = { k_kwords, 11, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL };
+static struct tabc g_tb;                                  // PIZERO-370: Tab
+static bool tb_poll(struct basic_ctx *c) { return tabc_poll(&g_tb, c, c->peek(DECB_DEFDRV) & 3); }
+static const struct basic_commands k_ldc = { k_kwords, 11, k_start, k_step, k_cancel, DECBS_BLOCKS, ld_routine, NULL, tb_poll };
 static void ld_landed(void) {
     struct c3_regs r;
     c3_regs(&r);
     struct basic_ctx c;
     c.peek = dc_peek; c.poke = lpoke;
-    c.pc = r.pc; c.s = r.s; c.x = r.x; c.a = r.a; c.b = r.b;
-    if (basic_landed(&k_ldc, true, &g_ld_active, &c) != BASIC_RUN) return;
-    r.pc = c.pc; r.s = c.s; r.x = c.x; r.a = c.a; r.b = c.b;
+    c.pc = r.pc; c.s = r.s; c.x = r.x; c.a = r.a; c.b = r.b; c.cc = r.cc;
+    if (r.pc == BASIC_R_POLL) { if (!k_ldc.poll(&c)) return; }          // as guest_landed does
+    else if (basic_landed(&k_ldc, true, &g_ld_active, &c) != BASIC_RUN) return;
+    r.pc = c.pc; r.s = c.s; r.x = c.x; r.a = c.a; r.b = c.b; r.cc = c.cc;
     c3_set_regs(&r);
 }
 static int ld_img_read(unsigned d, unsigned t, unsigned s, uint8_t *o) { return g_ld_here ? 1 : img_read(d, t, s, o); }
@@ -1308,6 +1312,158 @@ static void ld_do(const char *cmd, const char *want, int fields) {
     if (!screen_has(want)) { printf("  %s: wanted %s\n", cmd, want); print_screen(); }
     TEST_ASSERT_TRUE_MESSAGE(screen_has(want), cmd);
 }
+// PIZERO-370: Tab. g_mem is the card, and the folders are those its names are in.
+static int g_ts_i, g_ts_open;
+static char g_ts_dir[96];
+static struct dirc_dsk g_ts_dsk;
+static bool g_ts_img;
+static int ts_read(void *, unsigned t, unsigned s, uint8_t o[256]) { return img_read(0, t, s, o); }
+static int ts_open(void *, unsigned d, const char *arg, char *title, size_t tn, char *pat, size_t pn) {
+    g_ts_i = 0; pat[0] = 0;
+    if (d) return DIRC_EMPTY;
+    g_ts_img = !g_ld_here && arg[0] != '/';
+    if (g_ts_img) { g_ts_dsk.read = ts_read; g_ts_dsk.path = "/X.DSK"; int e = dirc_dsk_open(&g_ts_dsk, d, arg, title, tn, pat, pn); g_ts_open += !e; return e; }
+    if (!brw_go(g_ld_here, arg, g_ts_dir, sizeof g_ts_dir)) return BASIC_E_NE;
+    bool any = false;
+    for (int i = 0; i < g_nmem; i++) any |= brw_inside(g_ts_dir, g_mem[i].name);
+    if (!any) return BASIC_E_NE;
+    g_ts_open++;
+    return 0;
+}
+static int ts_next(void *, struct dirc_item *it) {
+    if (g_ts_img) return dirc_dsk_next(&g_ts_dsk, it);
+    size_t l = brw_is_root(g_ts_dir) ? 3 : strlen(g_ts_dir) + 1;
+    for (; g_ts_i < g_nmem; g_ts_i++) {
+        const char *p = g_mem[g_ts_i].name;
+        if (!brw_inside(g_ts_dir, p) || strlen(p) <= l) continue;
+        size_t k = strcspn(p + l, "/");
+        bool seen = false;                                 // a folder once, whatever is in it
+        for (int j = 0; p[l + k] && j < g_ts_i; j++) seen |= !strncasecmp(g_mem[j].name, p, l + k + 1);
+        if (seen) continue;
+        snprintf(it->name, sizeof it->name, "%.*s", (int)k, p + l);
+        it->kind = p[l + k] ? DIRC_FOLDER : DIRC_UNKNOWN; it->size = 1;
+        g_ts_i++;
+        return 1;
+    }
+    return 0;
+}
+static void ts_close(void *) { g_ts_open--; }
+static const struct dirc_src k_ts = { ts_open, NULL, ts_next, NULL, NULL, ts_close };
+static uint32_t ld_blocks(void) { return (1u << (BASIC_STATEMENT >> 11)) | DECBS_BLOCKS | (tabc_listens(&g_tb) ? 1u << (BASIC_R_POLL >> 11) : 0); }
+static int g_tab_fields;
+static void tab_key(void) {
+    tabc_press(&g_tb);
+    for (g_tab_fields = 0; g_tb.state != TABC_IDLE && g_tab_fields < 300; g_tab_fields++) {
+        c3_set_traps(ld_blocks(), ld_landed);
+        c3_run_ticks(FRAME_TICKS);
+        tabc_tick(&g_tb, &k_ts, NULL, [] { return false; });   // one name a frame
+    }
+    c3_set_traps(ld_blocks(), ld_landed);
+    TEST_ASSERT_EQUAL_INT(0, g_ts_open);
+    run_fields(8);
+}
+static const char *tab_line(void) {                        // what BASIC has: up to the end Tab left
+    static char b[256];
+    int i = 0;
+    for (; i < 250 && lmem((uint16_t)(TABC_LINE + i)) >= 0x20; i++) b[i] = (char)lmem((uint16_t)(TABC_LINE + i));
+    b[i] = 0;
+    return b;
+}
+// Type it, press Tab n times, see the line; then BREAK.
+static void tab_is(const char *typed, int n, const char *want) {
+    for (int i = 0; i < 250; i++) lpoke((uint16_t)(TABC_LINE + i), 0);
+    type(typed);
+    while (n--) tab_key();
+    if (strncmp(tab_line(), want, strlen(want)) || strlen(tab_line()) < strlen(want)) { printf("  %s: %s\n", typed, tab_line()); print_screen(); }
+    TEST_ASSERT_EQUAL_STRING_LEN(want, tab_line(), strlen(want));
+    // What is past the end stays in memory after a backspace: the length is what counts.
+    if (g_tb.done[0]) TEST_ASSERT_EQUAL_STRING(want, g_tb.done);
+    else TEST_ASSERT_EQUAL_STRING(want, tab_line());
+    c3_key(2, 6, 1); run_fields(4); c3_key(2, 6, 0); run_fields(20);
+    memset(g_tb.done, 0, sizeof g_tb.done);
+}
+static void test_tab(void) {
+    static uint8_t dos[8192];
+    const char *dir = getenv("COCO_ROM_DIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/disk11.rom", dir ? dir : "");
+    FILE *fp = fopen(path, "rb");
+    size_t n = fp ? fread(dos, 1, sizeof dos, fp) : 0;
+    if (fp) fclose(fp);
+    if (!load_rom() || n != sizeof dos) TEST_IGNORE_MESSAGE("set COCO_ROM_DIR to a folder with coco3.rom and disk11.rom");
+    static const char prog[] = "10 PRINT\"BY TAB\"\r";
+    g_nmem = 0;
+    static const char *const names[] = { "0:/coco/Zebra.txt", "0:/coco/zaxxon.bin", "0:/coco/Zap.bas", "0:/coco/Zoo/lion.bas", "0:/coco/zone.bas",
+        "0:/coco/Games/My Long Name.bas", "0:/coco/Games/Pong.ccc", "0:/coco/hello.bas", "0:/coco/only.txt", "0:/coco/disks/work.dsk", "0:/coco/bad\"q.bas" };
+    for (const char *s : names) mem_add(s, prog, sizeof prog - 1);
+    g_ld_here = "0:/coco"; g_ld_opens = g_ld_writes = 0; g_ld_active = false; g_ts_open = 0;
+    memset(&g_ld, 0, sizeof g_ld); g_ld.card = &k_ld; memset(&g_tb, 0, sizeof g_tb);
+    memset(g_img, 0xFF, sizeof g_img);
+    memset(g_img + 17 * 18 * 256 + 256, 0, 256); memset(g_img + 17 * 18 * 256 + 256, 0xFF, 68);
+    TEST_ASSERT_TRUE(c3_init(g_rom, 1));
+    c3_set_disk(dos, ld_img_read);
+    c3_set_disk_write(ld_img_write);
+    run_fields(240);
+    static const uint8_t rom_bytes[] = BASIC_R_POLL_BYTES;
+    for (unsigned i = 0; i < sizeof rom_bytes; i++) TEST_ASSERT_EQUAL_HEX8(rom_bytes[i], lmem((uint16_t)(BASIC_R_POLL + i)));
+    c3_set_traps(ld_blocks(), ld_landed);
+
+    tab_is("LOADM\"Z", 1, "LOADM\"ZAXXON.BIN");
+    printf("  one Tab: %d fields\n", g_tab_fields);
+    tab_is("LOADM\"Z", 2, "LOADM\"ZOO/");                   // its own kind, then folders, then round
+    tab_is("LOADM\"Z", 3, "LOADM\"ZAXXON.BIN");
+    tab_is("LOAD\"Z", 1, "LOAD\"ZAP.BAS");
+    tab_is("LOAD\"Z", 2, "LOAD\"ZONE.BAS");
+    tab_is("LOAD\"Z", 4, "LOAD\"ZAP.BAS");
+    tab_is("LOAD\"ONL", 1, "LOAD\"ONLY.TXT");               // nothing of its kind: any file
+    tab_is("RUN\"GA", 1, "RUN\"GAMES/");
+    tab_is("RUN\"GA", 2, "RUN\"GAMES/MY LONG NAME.BAS");     // the only match: Tab goes in
+    tab_is("RUN\"GA", 3, "RUN\"GAMES/PONG.CCC");
+    tab_is("RUN\"/COCO/GAMES/P", 1, "RUN\"/COCO/GAMES/PONG.CCC");
+    tab_is("CD\"", 1, "CD\"DISKS/");
+    tab_is("CD\"DISKS/", 1, "CD\"DISKS/WORK.DSK");
+    tab_is("CD\"HEL", 1, "CD\"HEL");                        // not a folder
+    tab_is("COPY\"HELLO.BAS\" TO \"GAM", 1, "COPY\"HELLO.BAS\" TO \"GAMES/");
+    tab_is("EDIT\"Z", 1, "EDIT\"ZEBRA.TXT");
+    tab_is("DRIVE 1,\"DI", 2, "DRIVE 1,\"DISKS/WORK.DSK");
+    tab_is("OPEN\"I\",#1,\"ONL", 1, "OPEN\"I\",#1,\"ONLY.TXT");
+    tab_is("10 A=1:LOADM\"0:ZAX", 1, "10 A=1:LOADM\"0:ZAXXON.BIN");
+    tab_is("LOADM\"NOPE", 1, "LOADM\"NOPE");   tab_is("LOADM\"NO/Z", 1, "LOADM\"NO/Z");
+    tab_is("PRINT\"Z", 1, "PRINT\"Z");          tab_is("CLOADM\"Z", 1, "CLOADM\"Z");
+    tab_is("LOADM\"ZAX\"", 1, "LOADM\"ZAX\"");  tab_is("LOADM", 1, "LOADM");    tab_is("LOADM\"1:Z", 1, "LOADM\"1:Z");
+    tab_is("LOAD\"BAD", 1, "LOAD\"BAD");                     // a quote in the name
+
+    type("CLS\nRUN\"HEL"); tab_key(); type("\n"); run_fields(60); SEES("RUN\"HELLO.BAS"); SEES("BY TAB");
+    type("CLS\nRUN\"GAMES/MY"); tab_key(); type("\n"); run_fields(60); SEES("BY TAB");
+    // A key typed while the folder is read wins.
+    type("CLS\nLOAD\"ZA");
+    tabc_press(&g_tb); c3_set_traps(ld_blocks(), ld_landed); run_fields(3);
+    TEST_ASSERT_EQUAL_INT(TABC_SCAN, g_tb.state);
+    type("X"); tab_key(); SEES("LOAD\"ZAX"); SEES_NOT("ZAP");
+    c3_key(2, 6, 1); run_fields(4); c3_key(2, 6, 0); run_fields(20);
+    // Not at the prompt: INPUT in a program, and a program running.
+    type("NEW\n10 INPUT A$\n20 GOTO 20\nCLS\nRUN\nLOAD\"HEL"); tab_key(); SEES("LOAD\"HEL"); SEES_NOT("HELLO");
+    TEST_ASSERT_TRUE(g_tab_fields < 40);
+    type("\n"); tab_key(); TEST_ASSERT_EQUAL_INT(TABC_IDLE, g_tb.state); SEES_NOT("HELLO");
+    c3_key(2, 6, 1); run_fields(6); c3_key(2, 6, 0); run_fields(30);
+    // The CoCo 3's wide screens.
+    type("WIDTH 40\n"); run_fields(30); tab_is("LOADM\"ZA", 1, "LOADM\"ZAXXON.BIN");
+    type("WIDTH 80\n"); run_fields(30); tab_is("RUN\"GA", 2, "RUN\"GAMES/MY LONG NAME.BAS");
+    type("WIDTH 32\n"); run_fields(30);
+    // Inside a disk, whose directory says what a file is.
+    g_ld_here = NULL;
+    static const uint8_t ml[] = { 0, 0, 1, 0x40, 0, 0x39, 0xFF, 0, 0, 0x40, 0 };
+    uint8_t es[256], ef[256];
+    auto erd = [](void *, unsigned t, unsigned s, uint8_t o[256]) { return img_read(0, t, s, o); };
+    auto ewr = [](void *, unsigned t, unsigned s, const uint8_t i[256]) { return img_write(0, t, s, i); };
+    TEST_ASSERT_EQUAL_INT(0, rsdos_write_text(erd, ewr, NULL, "ZED     GAM", 2, (const char *)ml, sizeof ml, es, ef));
+    TEST_ASSERT_EQUAL_INT(0, rsdos_write_text(erd, ewr, NULL, "ZIP     BAS", 0, prog, sizeof prog - 1, es, ef));
+    tab_is("LOADM\"Z", 1, "LOADM\"ZED.GAM"); tab_is("LOAD\"Z", 1, "LOAD\"ZIP.BAS");
+    tab_is("LOAD\"/COCO/ZA", 1, "LOAD\"/COCO/ZAP.BAS");
+    type("CLS\nRUN\"Z"); tab_key(); tab_key(); type("\n"); run_fields(200); SEES("BY TAB");
+    c3_set_traps(0, NULL);
+}
+
 static void test_folder_files(void) {
     static uint8_t dos[8192];
     const char *dir = getenv("COCO_ROM_DIR");
@@ -1858,6 +2014,7 @@ static void test_zero_forth(void) {
 
 int main(int, char **) {
     UNITY_BEGIN();
+    if (getenv("ONLY_TAB")) { RUN_TEST(test_tab); return UNITY_END(); }
     if (getenv("ONLY_ZERO")) { RUN_TEST(test_zero_lib); RUN_TEST(test_zero_forth); return UNITY_END(); }
     RUN_TEST(test_row_skip);
     RUN_TEST(test_boots_to_ok);
@@ -1871,6 +2028,7 @@ int main(int, char **) {
     RUN_TEST(test_dir_command);
     RUN_TEST(test_cd_command);
     RUN_TEST(test_folder_files);
+    RUN_TEST(test_tab);
     RUN_TEST(test_zero_lib);
     RUN_TEST(test_zero_forth);
     return UNITY_END();

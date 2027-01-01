@@ -123,6 +123,7 @@ void coco_machine_cold_reset(void);
  * machine. NULL turns the commands off. k must stay valid. */
 struct basic_commands;
 void coco_machine_set_commands(const struct basic_commands *k);
+void coco_machine_want_keys(_Bool on);           /* PIZERO-370: call their poll */
 
 /* Floppy disk callback. drive/track/sector identify the requested sector.
  * Write 256 bytes into `out256`. Return 0 on success, COCO_DISK_NOT_READY

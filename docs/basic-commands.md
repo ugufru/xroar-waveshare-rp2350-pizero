@@ -261,6 +261,26 @@ so its directory is read through the drive.
   open on that drive** (`$0800` + 74 for each drive is 0). It then reads the FAT
   from the disk again at the next command (`$C79D`) **[T]**.
 
+## Tab (PIZERO-370)
+
+`src/tab_complete.h`. Not a command: it steps in at the ROM's keyboard poll,
+`$A1CB`, which BASIC calls over and over while it waits for a key. The CPU stops
+there only from the press of Tab until the line is read, and while characters are
+being given (`coco_machine_want_keys`), so it costs nothing the rest of the time.
+
+- **Is it the prompt?** The stack says. The line input routine `$A390` is waiting
+  with `$A39D` as its return address, and above that `$AC7F`, the prompt's own
+  call. `INPUT` has another address there. `CURLIN` (`$68`) does not tell: it
+  holds 0, not `$FF`, until a first line has been entered.
+- **The line.** `$A1B1` has pushed B, the length plus 1, and X, its end. X must be
+  `$02DC` + B, so a wrong reading shows itself. True at 32, 40 and 80 columns.
+- **Typing.** Each poll returns one character with Z clear, as if a key were down.
+  BASIC prints it, so the screen is right. A later match is backspaces first.
+- **The folder** is read by `DIR`'s own reader, in what is left of each frame. A
+  key typed meanwhile wins: the line is compared before the first character.
+
+Over the serial port, Ctrl-I is Tab.
+
 ## Commands that are not about disks
 
 | Command | Does | State |

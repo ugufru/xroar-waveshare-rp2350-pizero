@@ -126,6 +126,7 @@ extern "C" {
 #include "zero_files.h"        // PIZERO-396
 #include "copy_command.h"      // PIZERO-357, 358
 #include "folder_command.h"    // PIZERO-366
+#include "tab_complete.h"
 #include "run_command.h"       // PIZERO-369
 #include "drive_command.h"     // PIZERO-367
 #include "save_command.h"      // PIZERO-389
@@ -589,6 +590,7 @@ static int next_keychar() {
     return -1;
 }
 
+static void tab_pressed(void);
 static void pump_keyboard() {
     if (g_kb_hold > 0) {
         if (--g_kb_hold == 0) {
@@ -602,6 +604,7 @@ static void pump_keyboard() {
     if (c < 0) return;
     if (c == 0x10) { g_shot_request = true; return; }   // PIZERO-165: Ctrl-P, a screenshot
     if (c == 0x14) { g_switch_request = true; return; } // PIZERO-314: Ctrl-T, the other machine
+    if (c == 0x09) { tab_pressed(); return; }           // PIZERO-370
 #ifdef CARD_BENCH
     if (c == 0x02) { g_card_bench_request = true; return; }
 #endif
@@ -748,6 +751,13 @@ static void hid_keyboard_apply(const uint8_t *report) {
     // of them, so nothing reaches BASIC; closed, it takes only its F keys.
     memcpy(g_kb_codes, codes, 6);
     if (overlay_feed(mods)) return;
+
+    // PIZERO-370: Tab, which presses no CoCo key, finishes a file name.
+    static bool tab_held = false;
+    bool tab = false;
+    for (int i = 0; i < 6; i++) if (codes[i] == 0x2B) tab = true;
+    if (tab && !tab_held && !mods) tab_pressed();
+    tab_held = tab;
 
     // PIZERO-163: each key types its keycap's character, SHIFT forced to suit.
     kt_update(&g_kt, mods, codes);
@@ -1770,11 +1780,48 @@ static bool basic_routine(struct basic_ctx *c) {
     g_decbs.card = &coco_boot_files;
     return decbs_routine(&g_decbs, c);
 }
+// PIZERO-370: Tab finishes a file name. The memory is taken at the first Tab
+// and given back after half a minute without one.
+#define TAB_KEEP 1800
+static struct tabc *g_tab;
+static void *g_tab_dir;                           // while a folder is being read
+static uint32_t g_tab_used;
+static void tab_forget(void) {
+    if (g_tab) tabc_stop(g_tab, &coco_boot_dir_src, g_tab_dir);
+    free(g_tab_dir);
+    free(g_tab);
+    g_tab = nullptr;
+    g_tab_dir = nullptr;
+    coco_machine_want_keys(false);
+}
+static void tab_pressed(void) {
+    if (!g_settings.basic_commands) return;
+    if (!g_tab) g_tab = (struct tabc *)calloc(1, sizeof *g_tab);
+    if (!g_tab) { Serial.print("[tab] no memory\r\n"); return; }
+    g_tab_used = g_frame_count;
+    tabc_press(g_tab);
+    coco_machine_want_keys(tabc_listens(g_tab));
+}
+static bool tab_poll(struct basic_ctx *c) { return g_tab && tabc_poll(g_tab, c, c->peek(DECB_DEFDRV) & 3); }
+// Once a frame, in what is left of it: a name costs up to about a millisecond.
+static uint32_t g_tab_until;
+static void tab_frame(uint32_t until) {
+    if (!g_tab) return;
+    if (g_tab->state == TABC_SCAN && !g_tab_dir) {
+        g_tab_dir = malloc(coco_boot_dir_ctx_size);
+        if (!g_tab_dir) { Serial.print("[tab] no memory to read the folder\r\n"); tab_forget(); return; }
+    }
+    g_tab_until = until - 2000;
+    tabc_tick(g_tab, &coco_boot_dir_src, g_tab_dir, [] { return (int32_t)(g_tab_until - micros()) > 0; });
+    if (g_tab->state != TABC_SCAN) { free(g_tab_dir); g_tab_dir = nullptr; }
+    coco_machine_want_keys(tabc_listens(g_tab));
+    if (g_tab->state == TABC_IDLE && g_frame_count - g_tab_used > TAB_KEEP) tab_forget();
+}
 static bool g_rom_next;                           // the next statement is one we gave back
-static void basic_reset(void) { coco_boot_keep(nullptr, nullptr, 0); decbs_reset(&g_decbs); g_rom_next = false; }
+static void basic_reset(void) { tab_forget(); coco_boot_keep(nullptr, nullptr, 0); decbs_reset(&g_decbs); g_rom_next = false; }
 static const struct basic_commands k_basic_commands = {
     k_basic_words, sizeof k_basic_words / sizeof k_basic_words[0], basic_start, basic_step, basic_cancel,
-    DECBS_BLOCKS, basic_routine, basic_reset };
+    DECBS_BLOCKS, basic_routine, basic_reset, tab_poll };
 
 // PIZERO-145: put every setting into effect. Called at boot and again
 // whenever settings.txt is re-read (the on-screen editor, PIZERO-146).
@@ -3491,6 +3538,7 @@ void loop() {
 
     // Pace to real time; resync if we fell behind rather than spiral.
     next_us += FRAME_PERIOD_US;
+    if (!disk_overlay_is_open()) tab_frame((uint32_t)next_us);   // PIZERO-370
     {   // PIZERO-398: the Zero port's transfer, in what is left of the frame.
         static uint32_t began, frames_z;
         struct zero_port *zp = coco_machine_zero_port();

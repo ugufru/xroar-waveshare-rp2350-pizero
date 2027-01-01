@@ -58,6 +58,8 @@ static int basic_word_match(const struct basic_word *words, int n, Peek peek, ui
 #define BASIC_R_BYTE   0xB70E       // after that, a number: B = 0-255, or ?FC ERROR
 #define BASIC_R_PUT    0xA282       // print A
 #define BASIC_R_CHRGET 0x9F         // the next character, and its flags
+#define BASIC_R_POLL   0xA1CB       // a key if one is down: A, and zero if none. BASIC 1.2 and later
+#define BASIC_R_POLL_BYTES { 0x34, 0x54, 0xCE }
 #define BASIC_R_KEY    0xA171       // wait for a key, cursor blinking: A
 #define BASIC_R_BREAK  0xA549       // stop if BREAK is down; Shift-@ pauses
 #define BASIC_R_DELAY  0xA7D3       // 8 cycles times X
@@ -72,7 +74,7 @@ struct basic_ctx {
     uint8_t (*peek)(uint16_t a);
     void (*poke)(uint16_t a, uint8_t v);
     uint16_t pc, s, x;
-    uint8_t a, b;
+    uint8_t a, b, cc;
     uint16_t at;                    // for start: where the statement begins
 };
 
@@ -92,6 +94,9 @@ struct basic_commands {
     uint32_t blocks;
     bool (*routine)(struct basic_ctx *c);
     void (*reset)(void);            // the machine was reset: close everything
+    // PIZERO-370: the CPU is at BASIC_R_POLL. Called only while
+    // coco_machine_want_keys is on. True if it gave a key.
+    bool (*poll)(struct basic_ctx *c);
 };
 
 static inline uint16_t basic_peek16(struct basic_ctx *c, uint16_t a) {

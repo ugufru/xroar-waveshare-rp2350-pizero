@@ -45,6 +45,23 @@ simply what is in the current drive, normally drive 0.
   `GAME` with a file `BAS` in it.
 - **`:1` on the end means drive 1**, as always: `LOAD"GAME:1"`.
 
+## Tab finishes a name
+
+Type the start of a name and press **Tab**, and the rest is typed for you:
+`LOADM"ZA` becomes `LOADM"ZAXXON.BIN`. Press Tab again for the next match; after
+the last it starts again from the first.
+
+- What you are offered suits the command: programs for `LOAD`, machine code for
+  `LOADM`, both plus disks and cartridges for `RUN`, folders and disks for `CD`
+  and `DRIVE 1,"`, text files for `EDIT`. Folders come after those. If nothing
+  suits and there is no folder, `LOAD`, `LOADM`, `RUN`, `SAVE` and `EDIT` offer
+  any file that matches.
+- A folder is typed with its `/`. Keep typing, or, if it was the only match,
+  press Tab again to go through what is in it.
+- It works in a folder or a disk, and after a drive number: `LOADM"1:ZA`.
+- Only at the `OK` prompt, after an open quote. In a program, a game or an
+  `INPUT`, Tab does nothing.
+
 ## The commands
 
 | Command | In a folder | Inside a `.DSK` |

@@ -2611,12 +2611,13 @@ extern "C" void coco_machine_set_gime_timer(bool on) {
 // PIZERO-349: our own commands. The core calls guest_landed when a jump, call
 // or return lands in the 2 KB that holds BASIC's statement routine.
 static const struct basic_commands *g_cmds;      // stays set once given
-static bool g_cmds_on, g_cmd_active;
+static bool g_cmds_on, g_cmd_active, g_keys_on;
 
 static void commands_attach(void) {
 #ifdef CPU_TRAPS
     if (g_m.cpu) g_m.cpu->trap_blocks = ((g_cmds_on || g_cmd_active) ? UINT32_C(1) << (BASIC_STATEMENT >> 11) : 0)
-                                        | (g_cmds_on ? g_cmds->blocks : 0);
+                                        | (g_cmds_on ? g_cmds->blocks : 0)
+                                        | (g_cmds_on && g_keys_on ? UINT32_C(1) << (BASIC_R_POLL >> 11) : 0);
 #endif
 }
 
@@ -2652,6 +2653,12 @@ static void guest_poke(uint16_t a, uint8_t v) {
 }
 
 static void guest_landed(struct MC6809 *cpu) {
+    const bool poll = cpu->reg_pc == BASIC_R_POLL;
+    if (poll) {                                  // PIZERO-370
+        static const uint8_t want[] = BASIC_R_POLL_BYTES;
+        for (unsigned i = 0; i < sizeof want; i++)
+            if (guest_peek((uint16_t)(BASIC_R_POLL + i)) != want[i]) return;
+    } else if ((cpu->reg_pc ^ BASIC_R_POLL) < 0x800) return;
     // Everything outside Color BASIC is routine's, which checks its own ROM.
     if ((cpu->reg_pc ^ BASIC_STATEMENT) < 0x800) {
         if (cpu->reg_pc != BASIC_STATEMENT && cpu->reg_pc != BASIC_RETURN) return;
@@ -2663,12 +2670,14 @@ static void guest_landed(struct MC6809 *cpu) {
     c.peek = guest_peek; c.poke = guest_poke;
     c.pc = cpu->reg_pc; c.s = cpu->reg_s; c.x = cpu->reg_x;
     c.a = (uint8_t)(cpu->reg_d >> 8); c.b = (uint8_t)cpu->reg_d;
-    int r = basic_landed(g_cmds, g_cmds_on, &g_cmd_active, &c);
+    c.cc = cpu->reg_cc;
+    int r = poll ? (g_cmds_on && g_cmds->poll && g_cmds->poll(&c) ? BASIC_RUN : BASIC_LEAVE)
+                 : basic_landed(g_cmds, g_cmds_on, &g_cmd_active, &c);
     if (!g_cmds_on && !g_cmd_active) commands_attach();
     if (r == BASIC_HOLD) cpu->halt = 1;              // reset clears it
     if (r != BASIC_RUN) return;
     cpu->reg_pc = c.pc; cpu->reg_s = c.s; cpu->reg_x = c.x;
-    cpu->reg_d = (uint16_t)(c.a << 8 | c.b);
+    cpu->reg_d = (uint16_t)(c.a << 8 | c.b); cpu->reg_cc = c.cc;
 }
 #endif
 
@@ -2682,6 +2691,12 @@ static void commands_new_cpu(void) {
 extern "C" void coco_machine_set_commands(const struct basic_commands *k) {
     if (k) g_cmds = k;
     g_cmds_on = k != nullptr;                    // one in progress still finishes
+    commands_attach();
+}
+
+extern "C" void coco_machine_want_keys(bool on) {
+    if (on == g_keys_on) return;
+    g_keys_on = on;
     commands_attach();
 }
 

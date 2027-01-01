@@ -119,14 +119,13 @@ with them stayed as `coco2+` (`PIZERO-280`).
   usb-retrospective, show-prep-retrospective, coco3-retrospective; for the
   hardware's future, supplier-primer and coco-zero-2-proposal.
 
-## Next: the pause when a program starts (prioritised 2026-12-31)
+## Next (2026-12-31)
 
-**`PIZERO-408`**: `RUN` holds one frame for about 43 ms while it finds and opens
-the program, so the sound breaks up at every start. Time the parts first, then
-search the folder once or spread the work over frames, as DIR and COPY do.
+Done today: `PIZERO-408` (starting a program no longer breaks up the sound; a
+`.DSK` still does, `PIZERO-416`) and `PIZERO-370` (Tab finishes a file name at
+the BASIC prompt).
 
-After it, in the order of `roadmap.jsonl`: `PIZERO-370` (Tab finishes a file
-name at the BASIC prompt), `PIZERO-271` (a short check, then
+Now, in the order of `roadmap.jsonl`: `PIZERO-271` (a short check, then
 close), `PIZERO-354` (the rest of sequential files) and `PIZERO-401` (saving
 through the Zero port).
 
@@ -295,11 +294,11 @@ LOADM (`364`, `350`, `351`), SAVE and SAVEM (`352`, `353`), KILL, RENAME and COP
 
 Next, in order:
 
-1. `408` the pause in RUN (above), then `354` the rest of sequential files (append, how many at once), and `355` record files.
+1. `354` the rest of sequential files (append, how many at once), and `355` record files.
 2. `373` start in a folder, `361` and `360` the leftovers.
 3. Polish: `377` Mac and PC line ends, `381` COPY, `376` DIR.
 
-Separate from the commands: `370` Tab completes file names, `371` brings back the last
+Separate from the commands: `371` brings back the last
 line, `347` (folder drives on a CoCo 2, and a stack-depth question).
 
 Low priority, any order: `297` (unpack and pack a `.DSK`), `299` (boot flag), `300`
