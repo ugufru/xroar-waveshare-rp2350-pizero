@@ -333,8 +333,7 @@ deferred.
 - **Hardware sightings**: `PIZERO-137`, `144`, `151`, `155`, `200`.
 - **Tooling**: `PIZERO-110` (on-board self-test), `PIZERO-207` (ring accounting
   test), `PIZERO-88` (frame-time headroom, refresh), `PIZERO-42` (remove code
-  behind retired flags; the `PIZERO-234` test envs stay while it is parked),
-  `PIZERO-106` (issues.html tag pills, user check).
+  behind retired flags; the `PIZERO-234` test envs stay while it is parked).
 - **Kit and case**: `PIZERO-93` (power and keyboard advice in `kit.md`),
   `PIZERO-97`, `PIZERO-102`, `PIZERO-185` (no-name SD cards).
 
