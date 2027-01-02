@@ -148,8 +148,8 @@ Next: `402` (folders, RENAME, DELETE), `403`
 
 The USB MIDI interface on the host port is done (`PIZERO-305`). Left:
 
-- **`PIZERO-339`**: MIDI arriving at the Pak during playback freezes the
-  board. MIDI in from the host port goes through the same receive side.
+- **`PIZERO-339`**: MIDI arriving at the Pak during playback froze the
+  board. Fixed 2027-01-01 (a deadlock in the USB library), waiting on a real player.
 - **`PIZERO-318`**: Lyra and CoCo MIDI 3, on the native port first, so a
   software problem is told apart from a host-port problem.
 - **`PIZERO-203`**: the hang is in PIO-USB's timer interrupt, the stack the

@@ -226,6 +226,24 @@ def t_midi(b):
     b.midi.send(mido.Message.from_bytes(big))
     m = b.next(2)
     report(bool(m) and m[1] == big, 'MIDI SysEx, 63 bytes', '%d came back' % (len(m[1]) if m else 0))
+    # Flat out both ways (PIZERO-339): a packet landing while the board was
+    # sending one hung it, within seconds at this rate. Bytes may be dropped
+    # here, so only the board's survival counts.
+    b.drain()
+    t, sent, got = time.time(), 0, 0
+    while time.time() - t < 30 and not b.lost:
+        for k in range(4):
+            b.midi.send(mido.Message('note_on', note=(sent + k) % 128, velocity=1))
+        sent += 4
+        time.sleep(.004)
+        while not b.notes.empty():
+            b.notes.get()
+            got += 1
+    report(not b.lost and got > sent / 4, 'MIDI flat out, both ways', '%s after %.0f s, %d notes sent, %d back' % (
+        'the board RESTARTED' if b.lost else 'alive', time.time() - t, sent, got))
+    if b.lost:
+        return
+    time.sleep(1)
     b.midi.send(mido.Message('stop'))               # FC ends the loop
     time.sleep(.5)
 

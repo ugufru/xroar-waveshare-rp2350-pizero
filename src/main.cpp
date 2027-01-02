@@ -348,6 +348,7 @@ static volatile bool g_shot_request = false;
 static bool g_switch_request = false;     // PIZERO-314: Ctrl-T on serial
 static int8_t g_switch_want = -1;         // PIZERO-319: a saved machine change (1 CoCo 3, 0 CoCo 2), done from loop()
 
+extern "C" volatile uint32_t tusb_task_put_offs;     // PIZERO-339: scripts/patch_tinyusb.py puts it in the library
 static int info_lines(char lines[][33], int max);   // PIZERO-156, at the end of this file
 
 #ifdef VIDEO_BENCH
@@ -3681,7 +3682,7 @@ void loop() {
         snprintf(g_run_line, sizeof g_run_line,
                       "[run] fps=%lu cpu=%luus render=%luus blit=%luus aud=%luus "
                       "| ls=%s conn=%d sof=%lu usb=%lu rpts=%lu rfail=%lu eperr=%u ints=%x "
-                      "| freezes=%lu last=%s badfps=%lu tdrop=%lu slack=%ldus late=%lu cmax=%luus wmax=%luus usbmiss=%lu/%lu",
+                      "| freezes=%lu last=%s badfps=%lu tdrop=%lu slack=%ldus late=%lu cmax=%luus wmax=%luus usbmiss=%lu/%lu usbheld=%lu",
                       (unsigned long)frames, (unsigned long)(b - a),
                       (unsigned long)(c - b), (unsigned long)(d - c),
                       (unsigned long)(e - d),
@@ -3697,7 +3698,8 @@ void loop() {
                       (long)s_slack, (unsigned long)s_late,
                       (unsigned long)s_cmax, (unsigned long)s_wmax,
                       (unsigned long)pio_usb_bus_tx_release_missed(),     // PIZERO-203
-                      (unsigned long)pio_usb_bus_tx_wait_timeouts());
+                      (unsigned long)pio_usb_bus_tx_wait_timeouts(),
+                      (unsigned long)tusb_task_put_offs);                  // PIZERO-339
         g_last_fps = (uint32_t)frames; g_last_slack = (int32_t)s_slack; g_late_total += s_late; g_last_late = s_late;
         s_slack = INT32_MAX;
         s_late = 0;
@@ -4223,7 +4225,7 @@ static void info_machine(char *out, size_t n) {
     out[0] = '\0';
 #define SAY(...) do { if (o < n) o += (size_t)snprintf(out + o, n - o, __VA_ARGS__); } while (0)
     SAY("%s, %sK\r", machine_name(), IS_COCO3() ? "128" : "64");
-    SAY("FIRMWARE %s\rBUILT    %s\r\r", FW_VERSION, FW_DATE);
+    SAY("FIRMWARE %.22s\rBUILT    %s\r\r", FW_VERSION, FW_DATE);
     char id[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
     pico_get_unique_board_id_string(id, sizeof id);
     uint32_t chip = *((volatile uint32_t *)(SYSINFO_BASE + SYSINFO_CHIP_ID_OFFSET));
@@ -4291,7 +4293,7 @@ static void info_machine(char *out, size_t n) {
 }
 
 // PIZERO-156: the F1 INFO page, a line at a time (32 columns at most; the
-// labels are 7 wide so a git describe with -dirty still fits).
+// labels are 7 wide so a git describe fits, PIZERO-425).
 static int info_lines(char lines[][33], int max) {
     int n = 0;
 #define INFO(...) do { if (n < max) snprintf(lines[n++], 33, __VA_ARGS__); } while (0)

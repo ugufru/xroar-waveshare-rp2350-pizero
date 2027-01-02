@@ -205,7 +205,7 @@ def main():
     # its name; fw_version.h describes the local build, not that file.
     m = re.match(r"coco-zero-(v[^/]+)\.uf2$", os.path.basename(a.uf2))
     version = m.group(1) if m else firmware_version()
-    if version.endswith("-dirty") and not a.allow_dirty:
+    if version.endswith(("+", "-dirty")) and not a.allow_dirty:
         sys.exit("The firmware (%s) was built from uncommitted changes. Commit, rebuild, "
                  "or pass --allow-dirty." % version)
     digest = sha256(a.uf2)

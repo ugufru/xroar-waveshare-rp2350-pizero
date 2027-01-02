@@ -1,7 +1,8 @@
 # fw_version.py: write src/fw_version.h with the firmware's version (PIZERO-156).
 #
 # FW_VERSION is `git describe --always --dirty` (a tag if there is one, else
-# the commit, with -dirty when the working tree has uncommitted changes),
+# the commit, with a + on the end when the working tree has uncommitted
+# changes: -dirty made INFO's line wrap, PIZERO-425),
 # FW_DATE the commit's date and FW_ENV the build env. Shown on the F1 INFO
 # page. The file is generated, gitignored, and rewritten only when a value
 # changes, so it does not force a rebuild on every build. Wired in as a pre:
@@ -21,7 +22,7 @@ def git(*args):
         return "unknown"
 
 
-version = git("describe", "--always", "--dirty", "--abbrev=7")
+version = git("describe", "--always", "--dirty=+", "--abbrev=7")
 date = git("log", "-1", "--format=%cd", "--date=format:%Y-%m-%d")
 # Reproducible builds: FW_VERSION_OVERRIDE / FW_DATE_OVERRIDE pin both, so two
 # builds of different trees can be compared byte for byte (PIZERO-174).

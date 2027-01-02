@@ -300,7 +300,9 @@ show which flash code is hot.
   while `fps` can still read 60. `cmax` and `wmax` (PIZERO-220) are that
   second's worst emulation time and worst whole frame of work (from the end
   of the last frame's wait to the pacing), so a late frame can be put down
-  to the emulation or to the rest of the loop. `usbmiss=A/B` (PIZERO-203): A counts USB
+  to the emulation or to the rest of the loop. `usbheld=` (PIZERO-339) counts
+  the times the device-side USB task was put off because the code it interrupted held one of the
+  library's locks; climbing is normal. `usbmiss=A/B` (PIZERO-203): A counts USB
   waits cut short that would have hung the board before, B packets that never finished. The `[video]` line (PIZERO-407)
   says whether core 1 kept up with the picture: `irq` is the second's longest
   line interrupt and `gap` the longest wait from one to the next (normally

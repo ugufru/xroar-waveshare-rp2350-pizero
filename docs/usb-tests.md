@@ -47,7 +47,7 @@ longer), then calls it a failure and goes on. Its parts are `keys`, `pad`, `repl
 |---|---|---|---|
 | Appears as CoCo Zero, with a serial port | none | `board` | pass, 2027-01-01 |
 | What the computer sends is typed | `test_key_translate` | `board`, 106 characters | pass, 2027-01-01 |
-| Appears as a MIDI port, notes both ways | `test_midi_usb_pack`, `test_acia6850` | `board`, 100 notes, a burst, a SysEx | pass, 2027-01-01, 2 ms there and back |
+| Appears as a MIDI port, notes both ways | `test_midi_usb_pack`, `test_acia6850` | `board`, 100 notes, a burst, a SysEx, 30 s flat out | pass, 2027-01-01, 2 ms there and back |
 | Firmware updates without the BOOT button | none | every `pio run -t upload` | works; the first try sometimes fails |
 | Installs by copying the `.uf2` | none | none | PIZERO-422 |
 | USB does not slow the CoCo | none | both: 60 fps, no freeze, longest frame | pass, 2027-01-01 |
@@ -57,7 +57,7 @@ longer), then calls it a failure and goes on. Its parts are `keys`, `pad`, `repl
 | What | Issue |
 |---|---|
 | A rare freeze in the USB code. Cause found and fixed 2027-01-01, waiting on a long run; env `pizero_usblate` forces the fault and passes `usb-board` | PIZERO-203 |
-| A freeze when MIDI arrives while a program is also sending. `usb-board` sends and echoes, and has not caused it | PIZERO-339 |
+| A freeze when MIDI arrives while a program is also sending. Fixed 2027-01-01; `board`'s flat-out test froze the old firmware in 6 s and runs its 30 s now | PIZERO-339, waiting on a real player |
 | Plugging into the board itself while it is on | PIZERO-51, closed: needs hardware |
 | Hubs with several chips inside | PIZERO-159 |
 | Gamepads in Switch Pro mode | PIZERO-157 |
