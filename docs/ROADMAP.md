@@ -322,8 +322,7 @@ deferred.
 
 ## Fixes and checks still owed (low urgency)
 
-- **Bugs**: `PIZERO-158` (serial
-  typing drops a character), `PIZERO-195` (audio blip on launch), `PIZERO-204`
+- **Bugs**: `PIZERO-195` (audio blip on launch), `PIZERO-204`
   (clock seeded hours ahead), `PIZERO-100` (SAM base `$0000`), `PIZERO-198`
   (fdctrace env crash), `PIZERO-159` (chained USB-C hubs), `PIZERO-157` (pad
   Switch mode).
