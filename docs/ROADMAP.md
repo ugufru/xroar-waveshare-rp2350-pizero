@@ -127,8 +127,7 @@ the BASIC prompt), and `PIZERO-271` and `273` (the cartridge and the file list
 out of static RAM) checked on the board. Found on the way and fixed: `PIZERO-417`,
 a bank-switched cartridge that does not fit, started from a CoCo 2.
 
-Now, in the order of `roadmap.jsonl`: `PIZERO-203` (the rare USB freeze), then `51` (USB replug,
-if it can be done at all). Taken off the list by the user on 2027-01-01, still open in the tracker:
+Now, in the order of `roadmap.jsonl`: `PIZERO-203` (the rare USB freeze). Taken off the list by the user on 2027-01-01, still open in the tracker:
 `339` (the MIDI freeze), `82` (start in the last game played), `318` and `251` (Lyra and other real
 music software), `113` (real power cuts; simulated ones found `418`, fixed), `282` (PSRAM) and `99`
 (other screens).
@@ -327,8 +326,8 @@ deferred.
   (clock seeded hours ahead), `PIZERO-100` (SAM base `$0000`), `PIZERO-198`
   (fdctrace env crash), `PIZERO-159` (chained USB-C hubs), `PIZERO-157` (pad
   Switch mode).
-- **Hot-plug**: `PIZERO-51`. Software paths are disproved; test unplug and
-  replug through the hub before considering a VBUS switch mod.
+- **Hot-plug**: replugging through a hub works (`PIZERO-51`, closed); straight into the board it
+  needs a VBUS switch. A new device added to the hub while running is not seen: `PIZERO-423`.
 - **Other screens**: `PIZERO-99`; `PIZERO-233` (recheck the dev monitor and the
   upstairs Samsung on the new audio delivery). One LCD shows the centre band
   (`PIZERO-120`) and raspy, quiet audio (`PIZERO-234`, parked: the board's

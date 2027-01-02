@@ -134,8 +134,8 @@ These points account for essentially every question you will be asked.
 >
 > **1. Plug the keyboard in BEFORE you switch on.** A keyboard or gamepad
 > plugged straight into the board must be there when you switch on. If you swap
-> it, switch the unit off and on again. Through a simple USB-C hub, one plugged
-> in later can work.
+> it, switch the unit off and on again. On a simple USB-C hub you
+> can unplug something and plug it back in, but switch off and on for a new one.
 >
 > **2. Use a simple wired USB-C keyboard.** The keyboard port runs at USB 1.1
 > speed. Basic wired keyboards and full-speed wireless receivers work. A device

@@ -248,7 +248,8 @@ Its limits:
 **Known gaps on every machine:**
 
 - **Plugging in while it is on:** a keyboard or gamepad plugged straight into the board must be
-  there when you switch on. Through a USB-C hub, one plugged in later can work (PIZERO-51).
+  there when you switch on. Through a USB-C hub you can unplug a device and plug it back in,
+  but a new one may not be seen until you restart (PIZERO-423).
 - **Larger USB-C hubs** with several hub chips inside don't work yet. A simple hub does
   (PIZERO-159).
 - **Gamepads:** tested with a GameSir Tegenaria Lite in its Android and automatic modes. Its
@@ -328,7 +329,7 @@ board's maker ([`docs/supplier-primer.md`](docs/supplier-primer.md)).
 | 1 | Video bring-up: DVI test pattern | PIZERO-04..05 | ✅ done |
 | 2 | XRoar boots to Color BASIC "OK" on screen | PIZERO-06..09 | ✅ done |
 | 3 | Autonomous self-running demo | PIZERO-10 | ✅ done |
-| 4 | USB-host keyboard / joystick input | PIZERO-11/11a/11b/12/13/54 | 🟡 keyboard, gamepad and hub done; hot-replug open |
+| 4 | USB-host keyboard / joystick input | PIZERO-11/11a/11b/12/13/54 | 🟡 keyboard, gamepad and hub done; replug through a hub works; a new device on the hub needs a restart (PIZERO-423) |
 | 5 | Dual-core split + performance | PIZERO-14..15 | ✅ done |
 | 6 | Sound over the video cable (CoCo 6-bit DAC, and the SN76489) | PIZERO-18, 26–35, 38/39, 143 | ✅ done: streaming per-active-line delivery (warble fixed) |
 | 7 | Clean audio + stability | PIZERO-33 (watchdog), PIZERO-35/38 (delivery re-arch) | ✅ done |

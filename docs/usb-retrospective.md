@@ -32,7 +32,7 @@ not made twice.
 | Native port | A composite device: USB serial (log, serial typing) and, since PIZERO-287, "CoCo Zero MIDI Pak", the CoCo's MIDI interface as a computer sees it. Built, awaiting real software (PIZERO-287). |
 | Stick swap | `joystick_swap` setting, also per game. Done, PIZERO-160. |
 | Hub | Keyboard and pad together through a simple hub, 60 fps, clean audio. Done, PIZERO-54. |
-| Hot-plug | Straight into the board: no. A device plugged in after power-on is never seen. Through a hub: a keyboard plugged in while running did mount. PIZERO-51. |
+| Hot-plug | Straight into the board: no. A device plugged in after power-on is never seen. Through a hub: unplugging and replugging works (PIZERO-51, closed); a new device is not always seen (PIZERO-423). |
 | Stability | The one live hang (PIZERO-203), about one every 3 hours on a soak, is core 0 stuck inside the USB host's 1 ms timer interrupt, in PIO-USB's bus code. Found by PIZERO-227's post-mortem. Not yet fixed. |
 
 Host tests: 338 in all (2026-11-01). 21 are the gamepad decoders and joystick
@@ -263,7 +263,7 @@ the less third-party code in the path, the fewer surprises.
 | Issue | What |
 |---|---|
 | PIZERO-203 | The hang in the USB host's timer interrupt. |
-| PIZERO-51 | Hot-plug straight into the board. Needs switched VBUS; a hub may be the practical answer. |
+| PIZERO-51 | Hot-plug straight into the board. Needs switched VBUS; closed 2027-01-01, a hub is the practical answer. |
 | PIZERO-157 | Switch Pro handshake, so the pad works in any mode. |
 | PIZERO-158 | Serial typing drops the first character of a line. |
 | PIZERO-159 | Devices behind a chained USB-C hub never mount (TinyUSB race). |
