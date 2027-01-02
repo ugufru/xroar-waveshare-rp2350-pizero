@@ -349,6 +349,7 @@ static bool g_switch_request = false;     // PIZERO-314: Ctrl-T on serial
 static int8_t g_switch_want = -1;         // PIZERO-319: a saved machine change (1 CoCo 3, 0 CoCo 2), done from loop()
 
 extern "C" volatile uint32_t tusb_task_put_offs;     // PIZERO-339: scripts/patch_tinyusb.py puts it in the library
+static bool g_no_coco3_rom = false;                 // PIZERO-345: started as a CoCo 2 for want of coco3.rom
 static int info_lines(char lines[][33], int max);   // PIZERO-156, at the end of this file
 
 #ifdef VIDEO_BENCH
@@ -1539,6 +1540,7 @@ static bool machine_rebuild(bool coco3) {
         return false;
     }
     g_coco3_mode = coco3;
+    if (coco3) g_no_coco3_rom = false;
     Serial.printf("[machine] cold start, state %08lx\r\n", (unsigned long)coco_machine_state_hash());
     if (coco3) coco_machine_set_framebuffer(g_fb);
     settings_apply();
@@ -3120,6 +3122,7 @@ void setup() {
         }
         boot_wait(6000);                       // a key skips it (PIZERO-152)
         g_coco3_mode = false;
+        g_no_coco3_rom = true;
     }
     Serial.printf("[boot] machine: %s\r\n", g_coco3_mode ? "CoCo 3" : "CoCo 2");
 #endif
@@ -4213,6 +4216,7 @@ static const char *machine_name(void) {
     static const char *const m[MACH_N] = { "COCO ZERO", "COCO 2", "COCO 3", "COCO 2+" };
     uint8_t k = g_settings.machine < MACH_N ? g_settings.machine : MACH_COCOZERO;
     if (settings_is_coco3(&g_settings) && !IS_COCO3()) return k == MACH_COCOZERO ? "COCO 2+" : "COCO 2";
+    if (!settings_is_coco3(&g_settings) && IS_COCO3()) return k == MACH_COCO2PLUS ? "COCO ZERO" : "COCO 3";   // Ctrl-T
     return m[k];
 }
 
@@ -4302,8 +4306,9 @@ static int info_lines(char lines[][33], int max) {
     INFO("BUILD  %s", FW_ENV);
     {   // PIZERO-242/345: the machine, indexed by MACH_* (all four). A CoCo 3
         // setting with no usable coco3.rom runs as a CoCo 2 (PIZERO-133), so
-        // say which CoCo 2 it became and why.
-        INFO("MACH   %s%s", machine_name(), settings_is_coco3(&g_settings) && !IS_COCO3() ? ", NO COCO3.ROM" : "");
+        // say which CoCo 2 it became and why. Ctrl-T on serial also makes the
+        // two differ, and that is not the ROM's fault.
+        INFO("MACH   %s%s", machine_name(), g_no_coco3_rom && !IS_COCO3() ? ", NO COCO3.ROM" : "");
     }
     INFO("%s", "");
     // PIZERO-345: CHIP and ID share a line. The page holds 14 (CARD_ROWS - 2),
