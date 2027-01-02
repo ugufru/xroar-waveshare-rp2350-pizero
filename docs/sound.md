@@ -337,8 +337,8 @@ their code.
 - **To the computer.** The board cuts the byte stream into USB-MIDI packets
   itself (`src/midi_usb_pack.h`, running status, SysEx and real-time
   included), so a program that stops mid-message never garbles the next one.
-- **A USB MIDI interface on the host port** (PIZERO-305, waiting on a board
-  check). A class-compliant USB MIDI interface or instrument on the USB-A
+- **A USB MIDI interface on the host port** (PIZERO-305, checked both
+  ways on the board). A class-compliant USB MIDI interface or instrument on the USB-A
   host port, straight in or through the hub beside the keyboard, is the
   pak's other end too, through TinyUSB's MIDI host class. One such device
   at a time. Until PIZERO-306 lets you choose ports, every byte the CoCo

@@ -8,7 +8,7 @@ list of what to pick up next is `roadmap.jsonl` (shown at the top of
 `issues.html`).
 
 _Last updated: 2026-12-31 (the pause when a program starts, `PIZERO-408`, and
-Tab, `PIZERO-370`, and adding to files, `354`, done, `113` next; BASIC's file commands work on folders; the Zero port's first piece is
+Tab, `PIZERO-370`, and adding to files, `354`, done, `339` next; BASIC's file commands work on folders; the Zero port's first piece is
 built and `gmplay` uses it, `396` to `400`; the lost video signal fixed, `407`).
 Before that, 2026-11-08: a USB MIDI interface on the host port, `PIZERO-305`,
 since done, with `339` beside it. 2026-11-05: `PIZERO-328` measured and deferred for RAM, its fetch step filed as `338`; the CoCo 3 demos at full speed on average:
@@ -127,9 +127,10 @@ the BASIC prompt), and `PIZERO-271` and `273` (the cartridge and the file list
 out of static RAM) checked on the board. Found on the way and fixed: `PIZERO-417`,
 a bank-switched cartridge that does not fit, started from a CoCo 2.
 
-Now, in the order of `roadmap.jsonl`: `PIZERO-113` (pull the power during a write:
-simulated, and the fault it found is fixed, `418`; real cuts wait on a spare card), then the MIDI work
-(`339`, `318`).
+Now, in the order of `roadmap.jsonl`: `PIZERO-339` (the MIDI freeze) and `203` (the
+rare USB freeze). Low for now: `82` (start in the last game played), Lyra and other real music
+software (`318`, `251`), and four waiting on hardware or hands: `113` (real power cuts; simulated ones found `418`,
+fixed), `282` (PSRAM), `51` (USB replug through a hub) and `99` (other screens).
 
 ## The Zero port (first piece built 2026-12-31)
 
@@ -310,9 +311,11 @@ Low priority, any order: `297` (unpack and pack a `.DSK`), `299` (boot flag), `3
 Closed as superseded: `73`, `74` (a ROM of our own), `79`, and `291`, `292` (guessing
 files from sector writes).
 
-Beside BASIC, for the Forth kernel, OS-9 and other kinds of storage: `70` (backend
-interface) → `71` (file layer) → `72` (the call guests use). On `70`: `75` (RAM disk),
-`76` (DriveWire), `77` and `78` (network and USB, deferred). `113` (power loss
+Closed 2027-01-01, built another way: `70` (backend interface), `71` (file layer) and `72`
+(the call guests use, now the Zero port); also `75` (RAM disk). New programs, Forth included, reach
+files through the Zero port; OS-9 and older programs use disk images, with a floppy's limits.
+Low: `76` (DriveWire, which would plug in where a `.DSK` does), `77` and `78` (network and USB,
+deferred). `113` (power loss
 mid-write) matters more once saves go to folders. `69` (save-states) and `68` are
 deferred.
 
@@ -334,7 +337,7 @@ deferred.
 - **Audio**: `PIZERO-231` (does hard-driven music clip at volume 11-15).
 - **Hardware sightings**: `PIZERO-137`, `144`, `151`, `155`, `200`.
 - **Tooling**: `PIZERO-110` (on-board self-test), `PIZERO-207` (ring accounting
-  test), `PIZERO-88` (frame-time headroom, refresh), `PIZERO-42` (remove code
+  test), `PIZERO-42` (remove code
   behind retired flags; the `PIZERO-234` test envs stay while it is parked).
 - **Kit and case**: `PIZERO-93` (power and keyboard advice in `kit.md`),
   `PIZERO-97`, `PIZERO-102`, `PIZERO-185` (no-name SD cards).
@@ -366,11 +369,9 @@ deferred.
   `179`/`216`/`217` remain. A 512 KB CoCo 3 waits on PSRAM (`PIZERO-244`). Since `PIZERO-319` one 64 KB block is
   kept for the machine from the first boot: the CoCo 3's second 64 KB, or a CoCo 2's VDG buffer and
   up to 40 KB of a `PIZERO-142` banked cart, so switching machine never needs the heap whole.
-- **Storage**: `PIZERO-70` → `71` → `72` → `73` → `74`; `PIZERO-79` needs 73
-  for the default cart. Folders: `PIZERO-289` → `290` → `293`; `349` → the BASIC commands; `289` → `297`; `294` → `295`; `299` → `303`;
-  `304` before `297`'s reports; `296` uses `205` for `.md`. `PIZERO-62`'s GIME timer occupies `$FF90-$FF95`, so
-  `PIZERO-72`'s registers must go elsewhere: `$FF64-$FF67` is proposed in
-  [`zero-port-proposal.md`](zero-port-proposal.md).
+- **Storage**: folders: `PIZERO-289` → `290` → `293`; `349` → the BASIC commands; `289` → `297`; `294` → `295`; `299` → `303`;
+  `304` before `297`'s reports; `296` uses `205` for `.md`. The Zero port is at
+  `$FF64-$FF67` ([`zero-port-proposal.md`](zero-port-proposal.md)).
 - **Joystick**: the injection API from `PIZERO-13` is the shared root;
   `PIZERO-50` reuses it.
 - **Fonts**: `PIZERO-57`'s remembered choice uses the existing whole-file write.

@@ -150,7 +150,7 @@ own file commands no longer go through it.
 8. **PIZERO-373** start in a folder, **367** `DRIVE n,"X"` (built), **361** and **360** the leftovers.
 
 The card first. A USB drive (PIZERO-78) can use the same design later. OS-9 and the
-Forth kernel are outside it: they reach files through PIZERO-70 to 72.
+Forth kernel are outside it: OS-9 uses disk images, and Forth can use the Zero port.
 
 ## How we got here
 

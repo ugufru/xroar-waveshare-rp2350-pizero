@@ -102,6 +102,19 @@ frame spare. Honouring the rate cost the normal-speed case about 0.1 ms a frame
 (6.1 to 6.2 ms), because the core's fast path now reads the cycle length instead
 of a constant, and about 2 KB of RAM (`pizero_stream_60` 421,376 bytes).
 
+The whole frame, USB and keyboard included, as a CoCo 3 (2027-01-01, one USB
+device attached, `[run] wmax`, the worst frame of each second):
+
+| Doing | Work per frame | Spare of 16.7 ms |
+|---|---|---|
+| BASIC prompt, normal speed | 7.8 ms | 8.9 ms |
+| BASIC prompt, `POKE 65497` | 11.3 ms | 5.4 ms |
+| BASIC loop, `POKE 65497` | 12.3 ms | 4.4 ms |
+| Full-screen `HCLS` loop, `POKE 65497` | 11.8 ms | 4.9 ms |
+
+None had a late frame or an audio gap. Reading and writing the card is what
+still makes long frames (PIZERO-406, PIZERO-416, PIZERO-420).
+
 If a future change pushes full speed past the frame, the pacing loop in
 `loop()` (`src/main.cpp`) drops the deficit rather than catching up: the guest
 runs slower than 2×, and the audio ring under-fills and underruns. The `[run]`
