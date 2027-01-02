@@ -274,9 +274,9 @@ Good change-of-pace work between CoCo 3 stages. None waits on anything.
 
 - **Sound**: (`PIZERO-149`, the AY-3-8910, and `PIZERO-148`, the
   Orchestra-90CC, are done, above.)
-- **Video**: `PIZERO-16` (TMS9918A), `PIZERO-176` (MC6845 80-column card);
-  the new-device chain `PIZERO-83` (decision) → `PIZERO-84` (linear 320×240) and
-  `PIZERO-89` (wide text).
+- **Video**: `PIZERO-16` (TMS9918A), `PIZERO-176` (MC6845 80-column card).
+  A screen of our own (`83`, `84`, `87`, `89`) was dropped on 2027-01-01: the CoCo 3
+  gives it. **`PIZERO-426`**: a demo that loads a picture from the card to its screen.
 - **Joystick on the header pins**: `PIZERO-50`, reusing the joystick API
   `PIZERO-13` built.
 
