@@ -8,7 +8,7 @@ list of what to pick up next is `roadmap.jsonl` (shown at the top of
 `issues.html`).
 
 _Last updated: 2026-12-31 (the pause when a program starts, `PIZERO-408`, and
-Tab, `PIZERO-370`, and adding to files, `354`, done, `203` next; BASIC's file commands work on folders; the Zero port's first piece is
+Tab, `PIZERO-370`, and adding to files, `354`, done, `424` next; BASIC's file commands work on folders; the Zero port's first piece is
 built and `gmplay` uses it, `396` to `400`; the lost video signal fixed, `407`).
 Before that, 2026-11-08: a USB MIDI interface on the host port, `PIZERO-305`,
 since done, with `339` beside it. 2026-11-05: `PIZERO-328` measured and deferred for RAM, its fetch step filed as `338`; the CoCo 3 demos at full speed on average:
@@ -127,7 +127,8 @@ the BASIC prompt), and `PIZERO-271` and `273` (the cartridge and the file list
 out of static RAM) checked on the board. Found on the way and fixed: `PIZERO-417`,
 a bank-switched cartridge that does not fit, started from a CoCo 2.
 
-Now, in the order of `roadmap.jsonl`: `PIZERO-203` (the rare USB freeze). Taken off the list by the user on 2027-01-01, still open in the tracker:
+Now, USB only, in the order of `roadmap.jsonl`: `PIZERO-424` (test every USB claim,
+[`usb-tests.md`](usb-tests.md)), `423` (a new device on the hub) and `203` (the rare USB freeze). Taken off the list by the user on 2027-01-01, still open in the tracker:
 `339` (the MIDI freeze), `82` (start in the last game played), `318` and `251` (Lyra and other real
 music software), `113` (real power cuts; simulated ones found `418`, fixed), `282` (PSRAM) and `99`
 (other screens).

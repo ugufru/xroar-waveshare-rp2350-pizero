@@ -13,7 +13,8 @@ takes keyboards, pads, hubs and now a headphone DAC. The **native USB-C
 port** is a USB device: a computer sees it as a serial port and, since
 PIZERO-287, a MIDI interface.
 
-How to use the keyboard and pad is in [README.md](../README.md) and
+What is claimed today, and the tests for it (`make usb`), are in
+[usb-tests.md](usb-tests.md). How to use the keyboard and pad is in [README.md](../README.md) and
 [SETTINGS.md](../SETTINGS.md); the build flags are in [BUILD.md](BUILD.md).
 This file is about the process and the failures, so the same mistakes are
 not made twice.

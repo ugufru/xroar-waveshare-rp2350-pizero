@@ -273,6 +273,8 @@ show which flash code is hot.
   cases run the same machine with and without it and compare time, registers
   and all 128 KB: the boot at fields 1-180, and a program that switches to
   1.79 MHz and keeps remapping an MMU page while it fills it.
+- **Testing the USB (PIZERO-424):** `make usb` runs the Mac tests and then the board by itself;
+  `make usb-hands` asks for keys, a gamepad and plugging in. See [`usb-tests.md`](usb-tests.md).
 - **Soaking without a laptop (PIZERO-201):** put `soak_log = on` in
   `/coco/settings.txt` (F11 edits it on the board; it takes effect at the next
   power-on). Each boot then writes `/coco/log/soak-NNN.txt`: a header with the

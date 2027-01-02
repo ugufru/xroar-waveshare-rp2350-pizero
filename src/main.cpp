@@ -4265,6 +4265,19 @@ static void info_machine(char *out, size_t n) {
         found++;
     }
     SAY("%s", found ? "\r" : "USB      NOTHING PLUGGED IN\r\r");
+    // PIZERO-424: the same list on serial, hubs too, for scripts/usb_test.py.
+    for (uint8_t a = 1; a <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; a++) {
+        uint16_t vid = 0, pid = 0;
+        if (!tuh_mounted(a) || !tuh_vid_pid_get(a, &vid, &pid)) continue;
+        bool kb = false;
+        for (uint8_t i = 0; a <= CFG_TUH_DEVICE_MAX && i < tuh_hid_itf_get_count(a); i++)
+            if (tuh_hid_interface_protocol(a, i) == HID_ITF_PROTOCOL_KEYBOARD) kb = true;
+        Serial.printf("[info] usb addr=%u %04X:%04X %s\r\n", a, vid, pid,
+                      a > CFG_TUH_DEVICE_MAX ? "hub"
+                      : a <= USB_PAD_MAX_DADDR && g_pad_kind_of[a] != PAD_NONE ? "gamepad"
+                      : g_midih_up && a == g_midih_daddr ? "midi" : kb ? "keyboard" : "device");
+    }
+    Serial.printf("[info] usb end\r\n");
     char clk[40];
     if (coco_boot_clock_text(clk, sizeof clk, nullptr, 0)) SAY("CLOCK    %.16s\r", clk);
     uint32_t up = millis() / 1000u;
