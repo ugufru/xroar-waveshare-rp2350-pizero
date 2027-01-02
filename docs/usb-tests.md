@@ -63,6 +63,6 @@ longer), then calls it a failure and goes on. Its parts are `keys`, `pad`, `repl
 | Gamepads in Switch Pro mode | PIZERO-157 |
 | The second port of a two-port MIDI interface | PIZERO-344 |
 | High-speed-only devices | never: the port is full speed |
-| Serial typing that loses characters in long lines | PIZERO-158, PIZERO-394. Not seen here at 0.11 s a key while the log is being read |
+| Serial typing that loses characters in long commands | PIZERO-394, not reproduced: 210 program lines arrived whole on 2027-01-01, pasted or paced, on both machines. Keys sent while BASIC is running something are lost, as on a real CoCo |
 
 When a result changes, change it here, with the date.

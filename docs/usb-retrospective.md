@@ -266,7 +266,6 @@ the less third-party code in the path, the fewer surprises.
 | PIZERO-203 | The hang in the USB host's timer interrupt. |
 | PIZERO-51 | Hot-plug straight into the board. Needs switched VBUS; closed 2027-01-01, a hub is the practical answer. |
 | PIZERO-157 | Switch Pro handshake, so the pad works in any mode. |
-| PIZERO-158 | Serial typing drops the first character of a line. |
 | PIZERO-159 | Devices behind a chained USB-C hub never mount (TinyUSB race). |
 | PIZERO-259 | The DAC stream's cost in the frame interrupt (a table-driven encoder, encoding outside the interrupt). |
 | PIZERO-50 | A real CoCo joystick on the header pins. |
