@@ -76,6 +76,11 @@ static void __not_in_flash_func(tx_finish)(pio_port_t *pp) {
 
 uint32_t pio_usb_bus_tx_wait_timeouts(void) { return tx_wait_timeouts; }
 
+// PIZERO-203: times the bus release was not seen and the wait was cut short.
+// Each was a hang before.
+static volatile uint32_t tx_release_missed;
+uint32_t pio_usb_bus_tx_release_missed(void) { return tx_release_missed; }
+
 void __not_in_flash_func(pio_usb_bus_tx_wait)(void) {
   pio_port_t *pp = tx_inflight;
   if (pp) {
@@ -138,22 +143,48 @@ void __not_in_flash_func(pio_usb_bus_usb_transfer)(pio_port_t *pp,
   dma_channel_transfer_from_buffer_now(pp->tx_ch, data, len);
   pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK; // clear complete flag
 
+  // PIZERO-203 (this project): neither wait may last for ever, as upstream's
+  // do: this runs in the 1 ms frame interrupt, so a wait that never ends stops
+  // core 0 until the watchdog. The second one could: the state machine is at
+  // or past COMP for about 170 ns, and then the last byte's spare symbols can
+  // take it round to stall at an earlier address (see tx_finish). Anything
+  // that held the CPU up just then missed it: all 28 hangs in this interrupt
+  // in two months of soak logs were in that loop.
   io_ro_32 *pc = &pp->pio_usb_tx->sm[pp->sm_tx].addr;
+  uint32_t start = get_time_us_32();
   while ((pp->pio_usb_tx->irq & IRQ_TX_ALL_MASK) == 0) {
-    continue;
+    if (get_time_us_32() - start > 1000) {
+      tx_wait_timeouts++;
+      return;
+    }
   }
   pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK; // clear complete flag
-
-  if (pp->low_speed) {
-    // For Low speed host, wait until EOP is fully sent. Otherwise, we can send another packet
-    // before inter-packet delay timeout, which is 2-bit time by USB specs.
-    // For Full speed, our overhead is probably enough without this additional wait.
-    while (*pc <= PIO_USB_TX_ENCODED_DATA_COMP) {
+#ifdef PIO_USB_LATE_TEST
+  // Look late on purpose, now and then (env pizero_usblate). Not in the first
+  // 40 s, so a build that hangs on it can still be replaced over USB.
+  static uint32_t late_n;
+  if (++late_n % PIO_USB_LATE_TEST == 0 && start > 40000000u) {
+    uint32_t t = get_time_us_32();
+    while (get_time_us_32() - t < 4) {
       continue;
     }
-  } else {
-    while (*pc < PIO_USB_TX_ENCODED_DATA_COMP) {
-      continue;
+  }
+#endif
+#ifdef PIO_USB_OLD_WAIT
+  while (*pc < PIO_USB_TX_ENCODED_DATA_COMP) { continue; }
+  return;
+#endif
+
+  // For low speed, wait until EOP is fully sent (past COMP). Otherwise we can
+  // send another packet before the inter-packet delay, 2 bit times by the USB
+  // spec. For full speed our overhead is probably enough without that.
+  uint32_t const last = pp->low_speed ? PIO_USB_TX_ENCODED_DATA_COMP + 1 : PIO_USB_TX_ENCODED_DATA_COMP;
+  uint32_t const limit = pp->low_speed ? 20 : 2;  // us: EOP and release are over by then
+  start = get_time_us_32();
+  while (*pc < last) {
+    if (get_time_us_32() - start > limit) {
+      tx_release_missed++;
+      break;
     }
   }
 }

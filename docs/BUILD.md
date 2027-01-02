@@ -55,6 +55,7 @@ buildable on its own.
 | `pizero_coco3` | `pizero_stream_60` | (nothing) | single-buffered | the product under the name the CoCo 3 build had before PIZERO-135 made the product either machine, kept so older notes and scripts still build. Set `machine = coco3` for a CoCo 3 | ~81% |
 | `pizero_cpu179` | `pizero_stream_60` | `-DCPU_SPEED_MUL=2` | single-buffered | product running twice the 6809 cycles per frame: the CPU load of a CoCo 3 at 1.79 MHz, the baseline for the speed work (PIZERO-130, 131). The whole machine runs fast and the audio ring overflows, so it is for measuring `cpu=`, not for use | ~75% |
 | `pizero_usbdump` | `pizero_stream_60` | `-DUSB_DESC_DUMP` | single-buffered | product + every USB device's configuration descriptor printed as it mounts (`[usbdesc]`: interfaces, endpoints and their sync types, UAC1/UAC2 formats and rates, raw bytes), for the USB headphone DAC spike (PIZERO-255). Also every HID report descriptor at mount and each HID report from a non-pad, non-boot-keyboard interface when it changes, with what the volume-key decoder made of it (`[usbhid]`). Also raises TinyUSB's enumeration buffer to 512 bytes (`CFG_TUH_ENUMERATION_BUFSIZE`, guarded by `scripts/patch_tinyusb.py`): a device whose configuration descriptor is longer than the buffer is dropped without a word, and a USB audio device's often is (423 bytes for the hub in `docs/measurements/usb-audio-hub-001F-0B21.txt`) | ~85% |
+| `pizero_usblate` | `pizero_stream_60` | `-DPIO_USB_LATE_TEST=500` | single-buffered | product + every 500th USB packet's wait looks 4 us late, from 40 s on: hung the board before the PIZERO-203 fix, now counts up `usbmiss=` |
 | `pizero_usbtone` | `pizero_stream_60` | `-DUSB_AUDIO -DUSB_AUDIO_TONE` | single-buffered | product + the USB audio driver (`src/usb_audio.cpp`) streaming a 440 Hz test tone to the first USB Audio Class DAC found at boot, through the vendored Pico-PIO-USB's isochronous OUT stream; `[uac]` lines report the setup and packets a second (PIZERO-255) | ~86% |
 | `pizero_cpuprof` | `pizero_stream_60` | `-DCPU_PROF=1` | single-buffered | product + the M33 cycle counter timing the 6809's bus path, with cycle, dummy-cycle and instruction counts: a `[prof]` line a second splits host clocks per emulated cycle into bus and core (PIZERO-209). The bus helpers are forced inline so the layout matches the product | ~77% |
 | `pizero_cpuprof_hook` | `pizero_stream_60` | `-DCPU_PROF=2` | single-buffered | `pizero_cpuprof` plus the hook split into its sections (decode, data, events and audio, irq and budget) | ~77% |
@@ -299,7 +300,8 @@ show which flash code is hot.
   while `fps` can still read 60. `cmax` and `wmax` (PIZERO-220) are that
   second's worst emulation time and worst whole frame of work (from the end
   of the last frame's wait to the pacing), so a late frame can be put down
-  to the emulation or to the rest of the loop. The `[video]` line (PIZERO-407)
+  to the emulation or to the rest of the loop. `usbmiss=A/B` (PIZERO-203): A counts USB
+  waits cut short that would have hung the board before, B packets that never finished. The `[video]` line (PIZERO-407)
   says whether core 1 kept up with the picture: `irq` is the second's longest
   line interrupt and `gap` the longest wait from one to the next (normally
   about 10 and 33 us), `late` counts lines queued too late and `nodata` lines

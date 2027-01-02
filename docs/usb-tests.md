@@ -56,7 +56,7 @@ longer), then calls it a failure and goes on. Its parts are `keys`, `pad`, `repl
 
 | What | Issue |
 |---|---|
-| A rare freeze in the USB code, about every 3 hours with a DAC playing. A short test cannot show it; the soak log does | PIZERO-203 |
+| A rare freeze in the USB code. Cause found and fixed 2027-01-01, waiting on a long run; env `pizero_usblate` forces the fault and passes `usb-board` | PIZERO-203 |
 | A freeze when MIDI arrives while a program is also sending. `usb-board` sends and echoes, and has not caused it | PIZERO-339 |
 | Plugging into the board itself while it is on | PIZERO-51, closed: needs hardware |
 | Hubs with several chips inside | PIZERO-159 |

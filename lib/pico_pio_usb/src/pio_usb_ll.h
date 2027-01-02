@@ -138,6 +138,7 @@ int pio_usb_bus_receive_packet_and_handshake(pio_port_t *pp, uint8_t handshake);
 void pio_usb_bus_usb_transfer_nowait(pio_port_t *pp, uint8_t *data, uint16_t len);
 void pio_usb_bus_tx_wait(void);
 uint32_t pio_usb_bus_tx_wait_timeouts(void);   // waits that gave up (should stay 0)
+uint32_t pio_usb_bus_tx_release_missed(void);  // PIZERO-203: waits cut short, a hang before
 void pio_usb_bus_usb_transfer(pio_port_t *pp, uint8_t *data,
                               uint16_t len);
 

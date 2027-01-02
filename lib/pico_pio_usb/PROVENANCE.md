@@ -55,3 +55,9 @@ project)` in the source:
   200, runs of 1s before every byte value and 20,000 random packets), and
   smaller (2.8 KB less RAM). The tables and the slow path are kept in RAM.
   A 196-byte audio packet took about 100 us every 1 ms frame before.
+- `pio_usb.c`, `pio_usb.h`, `pio_usb_ll.h` (PIZERO-203): the two waits in
+  `pio_usb_bus_usb_transfer` have time limits. Upstream's second one,
+  `while (*pc < PIO_USB_TX_ENCODED_DATA_COMP)`, never ended if the CPU was held
+  up for the 170 ns or so the state machine spends there, and hung core 0 in the
+  frame interrupt. `pio_usb_bus_tx_release_missed` counts them.
+  `PIO_USB_LATE_TEST` makes it happen on purpose.

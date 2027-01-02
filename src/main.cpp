@@ -552,7 +552,7 @@ static void tele_write(const char *s, size_t n) {
 }
 static void tprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void tprintf(const char *fmt, ...) {
-    char buf[256];
+    char buf[300];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof buf, fmt, ap);
@@ -3681,7 +3681,7 @@ void loop() {
         snprintf(g_run_line, sizeof g_run_line,
                       "[run] fps=%lu cpu=%luus render=%luus blit=%luus aud=%luus "
                       "| ls=%s conn=%d sof=%lu usb=%lu rpts=%lu rfail=%lu eperr=%u ints=%x "
-                      "| freezes=%lu last=%s badfps=%lu tdrop=%lu slack=%ldus late=%lu cmax=%luus wmax=%luus",
+                      "| freezes=%lu last=%s badfps=%lu tdrop=%lu slack=%ldus late=%lu cmax=%luus wmax=%luus usbmiss=%lu/%lu",
                       (unsigned long)frames, (unsigned long)(b - a),
                       (unsigned long)(c - b), (unsigned long)(d - c),
                       (unsigned long)(e - d),
@@ -3695,7 +3695,9 @@ void loop() {
                       g_freeze_count ? wd_phase_name(g_last_freeze_phase) : "none",
                       (unsigned long)g_bad_fps, (unsigned long)g_tele_dropped,
                       (long)s_slack, (unsigned long)s_late,
-                      (unsigned long)s_cmax, (unsigned long)s_wmax);
+                      (unsigned long)s_cmax, (unsigned long)s_wmax,
+                      (unsigned long)pio_usb_bus_tx_release_missed(),     // PIZERO-203
+                      (unsigned long)pio_usb_bus_tx_wait_timeouts());
         g_last_fps = (uint32_t)frames; g_last_slack = (int32_t)s_slack; g_late_total += s_late; g_last_late = s_late;
         s_slack = INT32_MAX;
         s_late = 0;

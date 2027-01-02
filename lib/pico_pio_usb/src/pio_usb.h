@@ -32,6 +32,7 @@ bool pio_usb_host_iso_out_stream(uint8_t root_idx, uint8_t device_address,
 uint32_t pio_usb_host_iso_frames(void);   // packets sent, for telemetry
 // PIZERO-322 (this project): waits for an audio packet that gave up after 1 ms.
 uint32_t pio_usb_bus_tx_wait_timeouts(void);
+uint32_t pio_usb_bus_tx_release_missed(void);  // PIZERO-203: waits cut short, a hang before
 
 // Device functions
 usb_device_t *pio_usb_device_init(const pio_usb_configuration_t *c,
